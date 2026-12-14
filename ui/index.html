@@ -7,17 +7,20 @@
 <small>SHANGHAITECH　 /　 GENAI</small>
 <h1>今天想研究什么？</h1>
 <details open><summary>GenAI 连接</summary>
-<section><input type="password" id="access" autocomplete="off" placeholder="个人 API 访问令牌（仅本页）"><button id="refresh">加载模型</button></section>
-<p>仅使用校方授权的接口凭证。请勿输入学号或密码。</p></details>
+<section><button type="button" id="login">用校内账号登录</button><button type="button" id="grab">读取已登录页</button><button type="button" id="forget">清除凭证</button></section>
+<section><input type="password" id="access" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
+<p id="cred">未连接。点“用校内账号登录”会打开官方登录页，凭证从跳转地址回填，学号密码不经过本扩展。</p></details>
 <section><select id="model" aria-label="模型"><option value="deepseek-chat">deepseek-chat</option></select>
 <label>maxToken <input id="limit" type="number" min="1" max="30000" value="30000"></label><button id="reset">新对话</button></section>
 <div id="thread"></div>
 <form id="compose">
 <textarea id="question" required maxlength="5000" placeholder="输入你的问题…" aria-label="问题"></textarea>
-<footer><label><input type="checkbox" id="online"> 联网搜索</label>
-<select id="depth" aria-label="思考偏好（提示词）"><option value="">默认思考</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
+<footer><label><input type="checkbox" id="native"> 官网联网</label>
+<label><input type="checkbox" id="think"> 深度思考</label>
+<label><input type="checkbox" id="online"> 外部检索</label>
+<select id="depth" aria-label="思考偏好（提示词）"><option value="">默认措辞</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
 <button id="build">发送 ↑</button><button type="button" id="stop" hidden>停止</button></footer></form>
-<p>思考偏好通过提示词表达。开启搜索会将本次问题发送给所选服务。</p>
+<p>官网联网用校方检索（返回来源列表）；外部检索改用 Tavily/Brave/Exa 并把资料写进问题。深度思考是后端布尔开关，档位由模型决定。</p>
 <details id="settings"><summary>搜索设置</summary>
 <section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
 <input id="key" type="password" autocomplete="off" placeholder="API Key · 仅本页临时使用" aria-label="搜索密钥"></section></details>
@@ -27,4 +30,4 @@
 <textarea id="draft" aria-label="可编辑的发送内容"></textarea>
 <footer><button id="copy">复制全文</button><button hidden id="fill">填入官网</button></footer>
 <p>可编辑副本并复制到官网，修改不会改变已发送的内容。</p></article>
-</main><script src="genai.js"></script><script src="app.js"></script></html>
+</main><script src="token.js"></script><script src="genai.js"></script><script src="app.js"></script></html>

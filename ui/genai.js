@@ -8,30 +8,56 @@ async function request(path,token,options) {
   return response
 }
 
-async function streamReply(response, append) {
+// handlers: {content, reasoning, stage, usage}，全部可选。
+// 上游在 [DONE] 之后还会补一帧 {"other":...}（用量 + netResults 来源），随后才关闭连接，
+// 因此收到 [DONE] 不能直接返回，要继续排空（带宽限超时，防止连接不关闭时挂住）。
+async function streamReply(response, handlers) {
+  const h = typeof handlers === 'function' ? {content:handlers} : (handlers || {})
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let pending = ''
+  let pending = '', finish = null, ended = false
+  const next = () => ended
+    ? Promise.race([reader.read(), new Promise(resolve => setTimeout(() => resolve({grace:true}), 800))])
+    : reader.read()
   try {
     while (true) {
-      const {done,value} = await reader.read()
+      const {done, value, grace} = await next()
+      if (grace) break
       const lines = (pending + (value || '')).split('\n')
       pending = done ? '' : lines.pop()
       for (let line of lines) {
         line = line.trim()
         if (!line || /^(event:|id:|retry:|:)/.test(line)) continue
         const data = line.replace(/^data:\s*/, '')
-        if (data === '[DONE]') return
+        if (data === '[DONE]') { ended = true; continue }
         let item
         try { item = JSON.parse(data) }
         catch { throw Error('GenAI 返回格式异常，请检查登录状态。') }
-        if (item.error || item.success === false || (item.code >= 400 && !item.choices))
-          throw Error('GenAI 拒绝请求，请检查接口凭证和模型权限。')
+        if (item.success === false || item.error || (item.code >= 400 && !item.choices))
+          throw Error('GenAI 拒绝请求：' + (item.message || '请检查接口凭证和模型权限。'))
+        if (item.stage) { h.stage?.(item.stage, item.count); continue }
+        if (item.other) { h.usage?.(parseOther(item.other)); continue }
         const choice = item.choices?.[0]
-        const text = choice?.delta?.content ?? choice?.message?.content
-        if (typeof text === 'string') append(text)
-        if (choice?.finish_reason != null) return choice.finish_reason
+        const delta = choice?.delta || choice?.message || {}
+        const think = delta.reasoning_content ?? delta.reasoning
+        if (typeof think === 'string' && think) h.reasoning?.(think)
+        if (typeof delta.content === 'string' && delta.content) h.content?.(delta.content)
+        if (choice?.finish_reason != null) finish = choice.finish_reason
       }
-      if (done) throw Error('回复意外中断，本轮未加入上下文。')
+      if (done) break
     }
+    if (!ended && finish == null) throw Error('回复意外中断，本轮未加入上下文。')
+    return finish
   } finally { await reader.cancel().catch(()=>{}) }
+}
+
+function parseOther(raw) {
+  let other
+  try { other = typeof raw === 'string' ? JSON.parse(raw) : raw }
+  catch { return {links:[], usage:null} }
+  const {promptTokens, completionTokens, totalTokens, answerGroupId} = other || {}
+  return {
+    usage: totalTokens != null ? {promptTokens, completionTokens, totalTokens} : null,
+    answerGroupId,
+    links: (other?.netResults?.links || []).filter(l => /^https?:\/\//i.test(l.link || '')),
+  }
 }

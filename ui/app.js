@@ -1,9 +1,49 @@
 const $ = id => document.getElementById(id)
 const extension = location.protocol === 'chrome-extension:'
 const say = message => $('status').textContent = message
+const setCred = message => $('cred').textContent = message
+const send = message => extension ? chrome.runtime.sendMessage(message) : Promise.resolve({ok:false,error:'自动登录仅侧栏版可用。'})
+let held = null
+let models = new Map()
+const readToken = () => held || $('access').value.trim()
+const isImageModel = m => /image|dall|flux/i.test((m.aiType || '') + ' ' + (m.aiName || ''))
+
 $('fill').hidden = !extension
+$('login').hidden = $('grab').hidden = $('forget').hidden = !extension
 $('engine').onchange = () => { $('key').value = '' }
 $('online').onchange = () => { if ($('online').checked) $('settings').open = true }
+
+function showCredential(credential) {
+  if (!credential?.token) return
+  if (credential.exp && credential.exp < Date.now()) {
+    held = null
+    return setCred('凭证已过期，请重新登录。')
+  }
+  held = credential.token
+  $('access').value = ''
+  const left = Math.round((credential.exp - Date.now()) / 3.6e6 * 10) / 10
+  setCred('已连接 ' + (credential.account || '校内账号') + '，凭证剩余约 ' + (credential.exp ? left + ' 小时' : '未知时长') + '。')
+}
+
+$('login').onclick = async () => {
+  const result = await send({type:'credential:login'})
+  say(result.ok ? '已打开官方登录页，完成登录后凭证自动回填并关闭该页。' : result.error)
+}
+$('grab').onclick = async () => {
+  const result = await send({type:'credential:read-tab'})
+  if (!result.ok) return say(result.error)
+  showCredential(result.credential)
+  say('已读取官网标签页的凭证。')
+}
+$('forget').onclick = async () => { await send({type:'credential:clear'}); held = null; setCred('凭证已清除。') }
+$('access').oninput = () => { held = null }
+
+if (extension) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes.genaiCredential?.newValue) showCredential(changes.genaiCredential.newValue)
+  })
+  send({type:'credential:get'}).then(result => result.ok && showCredential(result.credential))
+}
 
 async function search(engine, key, query) {
   const headers = {'Content-Type':'application/json'}
@@ -32,10 +72,10 @@ $('compose').onsubmit = async event => {
   const depth = $('depth').value
   $('result').hidden = true
   if (!query) return say('请输入问题。')
-  const token = $('access').value.trim()
+  const token = readToken()
   const model = $('model').value
   const limit = Number($('limit').value)
-  if (!token) return say('请先填写校方授权的 API 访问令牌。')
+  if (!token) return say(extension ? '请先用校内账号登录，或粘贴访问令牌。' : '请先填写校方授权的 API 访问令牌。')
   if (!Number.isInteger(limit) || limit < 1 || limit > 30000) return say('maxToken 应为 1 至 30000 的整数。')
   busy(true)
   $('sources').replaceChildren()
@@ -64,9 +104,15 @@ $('compose').onsubmit = async event => {
     }
     $('draft').value = [context,depth,query].filter(Boolean).join('\n\n')
     $('result').hidden = false
-    await chat(token, model, limit, query, $('draft').value)
+    await chat(model, limit, query, $('draft').value)
   } catch(error) {
-    say(error.name === 'AbortError' ? '已停止，本轮未加入上下文。' : error instanceof TypeError ? '连接失败，请检查校园网、跨域限制和凭证格式。' : error.message)
+    const message = error.name === 'AbortError' ? '已停止，本轮未加入上下文。'
+      : error instanceof TypeError ? '连接失败，请检查校园网、跨域限制和凭证格式。' : error.message
+    if (/Token失效|重新登录/.test(message)) {
+      held = null
+      setCred('凭证已失效，请重新登录。')
+    }
+    say(message)
   } finally { busy(false) }
 }
 
@@ -98,32 +144,39 @@ $('fill').onclick = async () => {
 }
 
 const historyMessages = []
-const roots = new Map()
 let controller
 function busy(active) {
-  for (const id of ['build','model','limit','access','refresh','reset','question','online','depth','engine','key'])
+  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget'])
     $(id).disabled = active
 }
 $('refresh').onclick = async () => {
-  const token = $('access').value.trim()
-  if (!token) return say('请先填写 API 访问令牌。')
+  if (!readToken()) return say('请先登录，或填写 API 访问令牌。')
   busy(true)
   say('正在加载模型…')
   try {
-    const res = await request('ai/aiModel/list?pageNo=1&pageSize=999&showStatusList=2,3&_t='+Date.now(),token,{signal:AbortSignal.timeout(20000)})
+    const res = await request('ai/aiModel/list?pageNo=1&pageSize=999&showStatusList=2,3&_t='+Date.now(),readToken(),{signal:AbortSignal.timeout(20000)})
     const data = await res.json()
-    const models = data.result?.records?.filter(m=>m.aiType)
-    if (!data.success || !models?.length) throw Error('未能读取模型，请检查接口权限。')
+    const records = (data.result?.records || []).filter(m => m.aiType && !isImageModel(m))
+    if (!data.success || !records.length) throw Error('未能读取模型，请检查接口权限。')
+    models = new Map()
     $('model').replaceChildren()
-    roots.clear()
-    for (const m of models) {
-      roots.set(m.aiType,m.rootAiType)
+    for (const m of records) {
+      models.set(m.aiType,{root:m.rootAiType, think:m.enableDeepThink==1, effort:String(m.thinkingFieldValue||'').slice(0,40)})
       $('model').add(new Option(m.simpleName || m.aiName || m.aiType,m.aiType))
     }
-    say('模型列表已更新。')
+    syncThink()
+    say('模型列表已更新，'+records.length+' 个模型、'+[...models.values()].filter(m=>m.think).length+' 个可开深度思考。')
   } catch { say('模型加载失败，请检查凭证、网络和跨域权限。') }
   finally { busy(false) }
 }
+function syncThink() {
+  const info = models.get($('model').value)
+  if (!info) return
+  $('think').disabled = !info.think
+  if (!info.think) $('think').checked = false
+  $('think').title = info.think ? '开启后平台向上游注入 '+(info.effort || 'thinking=true') : '该模型没有深度思考参数'
+}
+$('model').onchange = syncThink
 $('reset').onclick = () => {
   historyMessages.length = 0
   $('thread').replaceChildren()
@@ -135,32 +188,86 @@ $('reset').onclick = () => {
 $('access').onchange = () => { if (historyMessages.length) $('reset').click() }
 $('stop').onclick = () => controller?.abort()
 
-async function chat(token, aiType, maxToken, query, chatInfo) {
-  controller = new AbortController()
-  $('stop').hidden = false
-  say('等待 GenAI 回复…')
-  const rootAiType = roots.get(aiType) || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference')
-  const payload = {chatInfo,messages:historyMessages,type:'3',stream:true,aiType,aiSecType:'1',promptTokens:0,rootAiType,maxToken}
+function renderTurn(query) {
   const turn = document.createElement('article')
   const title = document.createElement('strong')
   title.textContent = query
+  const think = document.createElement('details')
+  think.className = 'think'
+  think.hidden = true
+  const thinkTitle = document.createElement('summary')
+  thinkTitle.textContent = '思维链'
+  const thinkBody = document.createElement('div')
+  think.append(thinkTitle, thinkBody)
   const reply = document.createElement('div')
-  turn.append(title,reply)
+  reply.className = 'reply'
+  const links = document.createElement('div')
+  links.className = 'net-src'
+  links.hidden = true
+  const meta = document.createElement('small')
+  meta.className = 'usage'
+  meta.hidden = true
+  turn.append(title, think, reply, links, meta)
   $('thread').append(turn)
+  let text = '', thought = ''
+  const card = {
+    text: () => text,
+    content(chunk) { text += chunk; reply.append(chunk) },
+    reasoning(chunk) {
+      thought += chunk
+      think.hidden = false
+      thinkBody.append(chunk)
+      thinkTitle.textContent = '思维链 · ' + thought.length + ' 字符'
+    },
+    sources(rows) {
+      if (!rows?.length) return
+      links.hidden = false
+      for (const row of rows.slice(0,20)) {
+        const anchor = document.createElement('a')
+        anchor.href = row.link
+        anchor.target = '_blank'
+        anchor.rel = 'noreferrer'
+        anchor.textContent = (row.num ? row.num+'. ' : '')+(row.title || row.link)
+        links.append(anchor)
+      }
+    },
+    usage(usage) {
+      if (!usage) return
+      meta.hidden = false
+      meta.textContent = 'tokens　prompt '+usage.promptTokens+' · completion '+usage.completionTokens+' · total '+usage.totalTokens
+    },
+    fail(){ turn.append('（本轮未加入上下文）') },
+  }
+  return card
+}
+
+async function chat(aiType, maxToken, query, chatInfo) {
+  controller = new AbortController()
+  $('stop').hidden = false
+  say('等待 GenAI 回复…')
+  const info = models.get(aiType) || {}
+  const payload = {chatInfo,messages:historyMessages,type:'3',stream:true,aiType,aiSecType:'1',promptTokens:0,
+    rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken}
+  if (info.think && $('think').checked) payload.thinking = true
+  if ($('native').checked) payload.netGo = true
+  const turn = renderTurn(query)
   try {
-    const response = await request('chat/start/chat',token,{
+    const response = await request('chat/start/chat',readToken(),{
       method:'POST',body:JSON.stringify(payload),signal:controller.signal
     })
     say('正在生成…')
-    const reason = await streamReply(response,text=>{
-      reply.append(text)
+    const reason = await streamReply(response,{
+      content: chunk => turn.content(chunk),
+      reasoning: chunk => turn.reasoning(chunk),
+      stage: (stage,count) => say(stage === 'searching' ? '官网正在检索…' : '已检索到 '+(count ?? '若干')+' 条来源'),
+      usage: result => { turn.sources(result.links); turn.usage(result.usage) },
     })
-    if (!reply.textContent) throw Error('模型未返回正文。')
-    historyMessages.push({role:'user',content:chatInfo},{role:'assistant',content:reply.textContent})
+    if (!turn.text()) throw Error('模型未返回正文。')
+    historyMessages.push({role:'user',content:chatInfo},{role:'assistant',content:turn.text()})
     $('question').value = ''
     say(reason === 'length' ? '已达到长度限制。' : '')
   } catch(error) {
-    turn.append('（本轮未加入上下文）')
+    turn.fail()
     throw error
   } finally {
     controller = null

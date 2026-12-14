@@ -27,3 +27,9 @@ main{margin-top:5vh}
 #thread strong{display:block;color:#19674f;margin-bottom:14px}
 #thread div{line-height:1.85}
 #stop{background:#953f2f}
+#cred{margin:8px 0 0}
+#thread .think{margin:0 0 12px;background:#eef2ec;border-radius:12px;padding:8px 12px}
+#thread .think summary{font:bold 12px/1.6 monospace;letter-spacing:.5px}
+#thread .think div{white-space:pre-wrap;font-size:13px;line-height:1.7;color:#4d5b54;max-height:340px;overflow:auto}
+#thread .usage{display:block;margin-top:10px;font:12px/1.6 monospace;letter-spacing:.5px}
+#thread .net-src a{display:block;overflow-wrap:anywhere;font-size:13px;line-height:1.7}
