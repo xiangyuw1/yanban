@@ -15,9 +15,9 @@ button, select, input:not([type=checkbox]), #options > summary {
 }
 button:hover, summary:hover { color:var(--green); background:#edf4ef }
 button:disabled { opacity:.55; cursor:default }
-#model { border:0; background:transparent; min-width:0; max-width:38vw; text-overflow:ellipsis }
+#model { overflow:hidden; min-width:0; max-width:38vw; text-overflow:ellipsis }
 #reset { margin-left:auto; white-space:nowrap }
-#options > summary { list-style:none }
+#options > summary { list-style:none; white-space:nowrap }
 .panel {
   position:absolute; z-index:1; right:3vw; top:68px; width:min(460px,94vw);
   max-height:75dvh; overflow:auto; background:white; padding:18px;
@@ -173,3 +173,31 @@ article > strong { scroll-margin-top:20px }
 #attachments button { display:flex; align-items:center; gap:6px; max-width:100%; padding:5px 9px; background:#e1f2ea; color:var(--green); font-size:13px }
 #attachments span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 #attachments img { width:32px; height:32px; object-fit:cover; border-radius:5px }
+
+/* 保留原生选择、键盘导航和弹层定位。 */
+select:hover:not(:disabled), select:open { border-color:#80ae9e; color:var(--green) }
+select:focus-visible { outline:2px solid var(--green); outline-offset:2px }
+select:disabled { opacity:.55; cursor:default }
+#materials { padding:2px 8px; border-radius:14px; color:var(--green) }
+@supports (appearance:base-select) {
+  select, select::picker(select) { appearance:base-select }
+  #model > button { display:contents }
+  #model selectedcontent { white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis }
+  select { align-items:center; gap:10px; white-space:nowrap }
+  select::picker-icon { content:""; width:7px; height:7px; margin:-3px 2px 0 auto;
+    border:solid var(--green); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); flex:none }
+  select:open::picker-icon { transform:rotate(225deg); margin-top:3px }
+  select::picker(select) {
+    width:min(300px,94vw); min-width:anchor-size(width); max-height:min(360px,55dvh);
+    padding:5px; margin-block:5px; background:white; color:#192f29; font:14px/1.45 system-ui,sans-serif;
+    border:1px solid var(--line); border-radius:14px; box-shadow:0 8px 28px #192f291a;
+    overflow:auto; scrollbar-width:thin;
+  }
+  option { display:block; position:relative; padding:9px 32px 9px 11px; border-radius:9px;
+    font-weight:600; white-space:normal; overflow-wrap:anywhere; cursor:pointer }
+  option::after { content:attr(data-hint); display:block; margin-top:2px; color:var(--muted); font:400 12px/1.55 system-ui,sans-serif }
+  option::checkmark { position:absolute; right:11px; top:9px; color:var(--green) }
+  option:hover, option:focus-visible { background:#edf4ef }
+  option:focus-visible { outline:1px solid #80ae9e; outline-offset:-1px }
+  option:checked { background:#e1f2ea; color:var(--green) }
+}

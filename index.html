@@ -10,7 +10,10 @@
   </svg>
 </button>
 <b><i>✳</i> 研伴</b>
-<select id="model" aria-label="模型"><option value="deepseek-chat">deepseek-chat</option></select>
+<select id="model" aria-label="模型">
+  <button type="button"><selectedcontent></selectedcontent></button>
+  <option value="deepseek-chat" data-hint="加载模型列表后可查看深度思考支持情况。">deepseek-chat</option>
+</select>
 
 
 <button id="reset">＋ 新对话</button>
@@ -21,10 +24,18 @@
 <section><input type="password" id="access" aria-label="访问令牌" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
 <p id="note">长度参数与保留轮数取自站点配置，界面不再提供修改（实测改它没有效果）。</p>
 <p id="cred">未连接。点「用校内账号登录」会打开官方登录页，凭证从跳转地址回填；学号密码只进入官方页面，本扩展不经手。已经在官网登录过可点「读取已登录页」。</p>
-<section><select id="depth" aria-label="回答措辞（写入 system 提示词）" title="只改措辞，不改变后端参数；真正的思考开关是「深度思考」"><option value="">默认措辞</option><option value="brief">简洁</option><option value="deep">深入分析</option></select>
+<section><select id="depth" aria-label="回答措辞（写入 system 提示词）">
+  <option value="" data-hint="沿用模型默认风格。深度思考需单独开启。">默认措辞</option>
+  <option value="brief" data-hint="直接给出答案，省略背景铺陈。">简洁</option>
+  <option value="deep" data-hint="核对假设、证据和反例，说明结论依据与不确定性。仅调整措辞。">深入分析</option>
+</select>
 </section>
 <details id="settings"><summary>检索设置</summary>
-<section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
+<section><select id="engine" aria-label="搜索服务">
+  <option value="Tavily" data-hint="使用搜索结果中的网页内容片段。">Tavily</option>
+  <option value="Brave" data-hint="使用网页标题和搜索摘要。">Brave</option>
+  <option value="Exa" data-hint="提取网页正文，每条最多使用 1,200 个字符。">Exa</option>
+</select>
 <input id="key" type="password" autocomplete="off" placeholder="API Key" aria-label="搜索密钥"><button type="button" id="forgetKey">清除密钥</button></section>
 <p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 记住密钥到本次浏览器会话（内存，关浏览器即失效）</label></p>
 <p id="keynote">密钥只留在本页输入框。</p></details>
@@ -59,7 +70,11 @@
 <footer><button type="button" id="attach" title="添加图片、PDF、文档或源码（发送时上传至校方）">＋ 附件</button><label><input type="checkbox" id="online" checked title="由模型决定是否检索，而不是每轮都塞资料"> 外部检索（模型自主）</label>
 <label><input type="checkbox" id="native" title="校方检索同一问题两次结果零重叠（实测 Jaccard 0.00），且只给约 100 字摘要，建议只作补充"> 校方检索</label>
 <label><input type="checkbox" id="think"> 深度思考</label>
-<label>检索留痕 <select id="materials" aria-label="检索结果在后续轮次的留痕方式" title="不留：下一轮不带任何检索痕迹；薄记录：只留查询词与来源编号/标题/URL；全文：把资料原文也留在上下文（每轮多花数千 token）"><option value="">不留</option><option value="stub" selected>薄记录</option><option value="full">全文</option></select></label>
+<label>检索留痕 <select id="materials" aria-label="检索结果在后续轮次的留痕方式">
+  <option value="" data-hint="后续对话不带入检索词和资料。">不留</option>
+  <option value="stub" data-hint="保留检索词、来源编号、标题和链接，省去正文。" selected>薄记录</option>
+  <option value="full" data-hint="每轮都带入检索资料原文，可能多用数千个 token。">全文</option>
+</select></label>
 
 <button id="build" aria-label="发送" title="发送 (Enter)">↑</button>
 <button type="button" id="stop" hidden>停止</button>

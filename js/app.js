@@ -302,10 +302,14 @@ $('refresh').onclick = async () => {
     const records = (data.result?.records || []).filter(m => m.aiType && !isImageModel(m))
     if (!data.success || !records.length) throw Error('未能读取模型，请检查接口权限。')
     models = new Map()
-    $('model').replaceChildren()
+    const trigger = $('model').querySelector?.('button')
+    $('model').replaceChildren(...(trigger ? [trigger] : []))
     for (const m of records) {
       models.set(m.aiType,{root:m.rootAiType, think:m.enableDeepThink==1, effort:String(m.thinkingFieldValue||'').slice(0,40)})
-      $('model').add(newOption(m.simpleName || m.aiName || m.aiType, m.aiType))
+      const option = newOption(m.simpleName || m.aiName || m.aiType, m.aiType)
+      const mode = m.enableDeepThink == 1 ? '可开启深度思考' : '无深度思考开关'
+      option.setAttribute?.('data-hint', option.textContent === m.aiType ? mode : m.aiType + ' · ' + mode)
+      $('model').add(option)
     }
     syncThink()
     try { await loadConfig(readToken()) } catch {}
