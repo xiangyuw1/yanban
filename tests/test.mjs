@@ -126,7 +126,7 @@ function webBag(init = {}) {
 
 // ---------- search.js：检索协议 ----------
 const searchApi = runInNewContext(readFileSync('js/genai.js','utf8') + '\n' + readFileSync('js/search.js','utf8') +
-  ';({parseSearchRequest, startsSearch, materialsBlock, runWebSearch, SEARCH_PROMPT, STYLE_PRESETS, systemText, SearchCall})',
+  ';({parseSearchRequest, startsSearch, materialsBlock, materialsStub, runWebSearch, SEARCH_PROMPT, STYLE_PRESETS, systemText, TRACE_MODES, SearchCall})',
   {TextDecoderStream, setTimeout, Promise, URL})
 assert.equal(searchApi.startsSearch('<search>{"queries":["x"]}</search>'), true)
 assert.equal(searchApi.startsSearch('```json\n<search>'), true, '允许包在代码块里')
@@ -144,6 +144,14 @@ assert.match(searchApi.materialsBlock([], '原问题'), /没有返回可用资�
 assert.match(searchApi.SEARCH_PROMPT, /<search>/)
 assert.equal(searchApi.STYLE_PRESETS[''], '')
 assert.equal(searchApi.systemText(false, ''), '', '不检索也不选措辞时不下发 system')
+const traceStub = searchApi.materialsStub(
+  [{url:'https://www.federalreserve.org/new/1.htm', title:'FOMC 声明', text:'一长段正文内容'.repeat(50)},
+   {url:'https://b.example/x', text:'没有标题'}], ['美联储 12月'])
+assert.match(traceStub, /\[1\] FOMC 声明 \(federalreserve\.org\) https:\/\/www\.federalreserve\.org\/new\/1\.htm/)
+assert.match(traceStub, /\[2\] b\.example \(b\.example\)/, '缺标题时退回域名')
+assert.match(traceStub, /<search>{"queries":\["美联储 12月"\]}/, '薄记录保留查询词')
+assert.ok(!traceStub.includes('一长段正文'), '薄记录不带原文')
+assert.equal(searchApi.materialsStub([], []).includes('<search>'), false, '无查询词时不写空标签')
 assert.equal(searchApi.systemText(false, searchApi.STYLE_PRESETS.deep), searchApi.STYLE_PRESETS.deep)
 assert.ok(searchApi.systemText(true, searchApi.STYLE_PRESETS.brief).startsWith('你可以调用 web_search'))
 for (const [key, text] of Object.entries(searchApi.STYLE_PRESETS)) assert.ok(!text || text.length > 6, key)
@@ -282,20 +290,42 @@ assert.equal(follow.messages[0].role, 'system', '后续轮次仍带协议')
 assert.deepEqual([...follow.messages].filter(m => m.role === 'user').length, [...follow.messages].filter(m => m.role === 'assistant').length, '问答成对')
 assert.equal(follow.chatInfo, '继续追问')
 
-// 勾选「材料入上下文」后才保留检索轮
-getElementById('keepMaterials').checked = true
+// 检索留痕三态：不留 / 薄记录 / 全文
+async function traceRound(mode, question) {
+  getElementById('materials').value = mode
+  calls = []
+  context.fetch = router(n => n === 1 ? SEARCH_TURN : ANSWER_TURN)
+  getElementById('question').value = question
+  await submit()
+  calls = []
+  context.fetch = router(() => ANSWER_TURN)
+  getElementById('question').value = question + '（追问）'
+  await submit()
+  return JSON.parse(chatCalls(calls).at(-1).options.body)
+}
+const historyOf = payload => JSON.stringify(payload.messages.filter(m => m.role !== 'system'))
+const bare = await traceRound('', '不留测试')
+assert.ok(!historyOf(bare).includes('example.org'), '不留：来源指针也不带')
+assert.ok(!historyOf(bare).includes('<search>'), '不留：检索请求也不带（system 里的协议文本另算）')
+const stubbed = await traceRound('stub', '薄记录测试')
+const stubText = historyOf(stubbed)
+assert.ok(stubText.includes('https://example.org'), '薄记录：来源 URL 还在，能复查')
+assert.ok(stubText.includes('[1]'), '薄记录：带编号，可以说「第 1 条展开讲」')
+assert.ok(stubText.includes('问题一'), '薄记录：保留查询词')
+assert.ok(!stubText.includes('返回以下资料'), '薄记录：不带资料原文')
+const full = await traceRound('full', '全文测试')
+assert.ok(historyOf(full).includes('web_search 返回以下资料'), '全文：资料原文进上下文')
+assert.ok(historyOf(full).length > stubText.length, '全文明显比薄记录大')
+assert.deepEqual([...full.messages].filter(m => m.role !== 'system').slice(-4).map(m => m.role),
+  ['user','assistant','user','assistant'], '留痕是以「检索请求 + 资料」一整轮插入历史')
+assert.match(historyOf(stubbed), /本轮由模型发起检索/)
+getElementById('materials').value = 'stub'
 calls = []
 context.fetch = router(n => n === 1 ? SEARCH_TURN : ANSWER_TURN)
-getElementById('question').value = '带材料的一轮'
+getElementById('question').value = '状态栏要说明留痕模式'
 await submit()
-getElementById('question').value = '再问一句'
-calls = []
-context.fetch = router(() => ANSWER_TURN)
-await submit()
-const kept = JSON.parse(chatCalls(calls).at(-1).options.body)
-assert.ok(JSON.stringify(kept.messages).includes('example.org'), '勾选后材料进入上下文')
-assert.ok(JSON.stringify(kept.messages).includes('<search>'), '并保留了检索请求这一轮')
-getElementById('keepMaterials').checked = false
+assert.match(fields.status.textContent, /已按模型要求检索 .* 条资料并作答（留痕：薄记录）/)
+getElementById('materials').value = ''
 
 // maxToken 不再由用户设定，改用 /base-config/detail 的站点配置
 context.fetch = async (url, options={}) => {

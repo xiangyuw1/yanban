@@ -285,7 +285,7 @@ let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','reload','find','more','keepMaterials'])
+  for (const id of ['build','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
     $(id).disabled = active
   $("sessionList").inert = active
   if (!active) syncThink()
@@ -493,7 +493,8 @@ async function chat(aiType, question, style) {
     handlers.flush()
     return reason
   }
-  let round = null, materials = null, usedRows = 0
+  let round = null, materials = null, usedRows = 0, searchedRows = []
+  const trace = $('materials').value
   try {
     let reason
     try {
@@ -505,6 +506,7 @@ async function chat(aiType, question, style) {
       say('模型要求检索：' + round.queries.join(' / '))
       const rows = await runWebSearch($('engine').value, key, round.queries, search)
       usedRows = rows.length
+      searchedRows = rows
       turn.sources(rows)
       renderSourceLinks(rows)
       materials = materialsBlock(rows, question)
@@ -516,15 +518,17 @@ async function chat(aiType, question, style) {
         {role:'assistant', content:'<search>' + JSON.stringify({queries: round.queries}) + '</search>'}], materials, false)
     }
     if (!turn.text()) throw Error('模型未返回正文。')
-    // 历史只留「问题 + 回答」，检索材料默认不进上下文，避免下一轮带着无关资料
+    // 历史默认只留「问题 + 回答」；留痕方式由「检索留痕」下拉决定（不留 / 薄记录 / 全文）
     historyMessages.push({role:'user', content: chatInfo})
-    if (round && materials && $('keepMaterials').checked)
-      historyMessages.push({role:'assistant', content:'<search>' + JSON.stringify({queries: round.queries}) + '</search>'},
-                           {role:'user', content: materials})
+    if (round && trace) {
+      const tag = '<search>' + JSON.stringify({ queries: round.queries }) + '</search>'
+      historyMessages.push({role:'assistant', content: tag},
+        {role:'user', content: trace === 'full' ? materials : materialsStub(searchedRows, round.queries)})
+    }
     historyMessages.push({role:'assistant', content: turn.text()})
     $('question').value = ''
     if (reason === 'length') say('已达到长度限制。')
-    else if (round) say(`已按模型要求检索 ${usedRows} 条资料并作答，材料未写入上下文。`)
+    else if (round) say(`已按模型要求检索 ${usedRows} 条资料并作答（留痕：${TRACE_MODES[trace] || trace}）。`)
     else say('')
   } catch(error) {
     turn.fail()
