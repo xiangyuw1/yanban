@@ -4,7 +4,6 @@ const CREDENTIAL = 'genaiCredential'
 const FLOWS = 'genaiLoginFlows'
 const SEARCH_KEYS = 'genaiSearchKeys'
 const LOGIN_URL = GENAI_ORIGIN + '/htk/user/login'
-const LS_KEYS = ['pro__Access-Token', 'Access-Token']
 
 chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})
 
@@ -30,21 +29,25 @@ async function saveCredential(token) {
   return credential
 }
 
+// 不猜键名：扫一遍两种 storage 里所有含 token 的键，取第一个 JWT 形态的值。
+// 官网用 vue-ls（namespace pro__），键名随版本变化，写死 'pro__Access-Token' 会静默失效。
 async function readStorageToken(tabId) {
   try {
     const [injection] = await chrome.scripting.executeScript({
-      target: {tabId}, func: keys => keys.map(k => localStorage.getItem(k)), args: [LS_KEYS],
+      target: {tabId},
+      func: () => {
+        const found = []
+        for (const store of [localStorage, sessionStorage]) {
+          for (let i = 0; i < store.length; i++) {
+            const key = store.key(i)
+            if (/token/i.test(key)) found.push(store.getItem(key))
+          }
+        }
+        return found
+      },
     })
     return (injection?.result || []).map(tokenFromStorage).find(Boolean) || null
   } catch { return null }
-}
-
-async function readAnyTab() {
-  for (const tab of await chrome.tabs.query({url: GENAI_ORIGIN + '/*'})) {
-    const credential = await saveCredential(await readStorageToken(tab.id))
-    if (credential) return credential
-  }
-  return null
 }
 
 // 顶层导航会依次经过 ids（CAS 表单）与 genai（带 ?token=），只在本标签页确实走过 CAS 后才接受回填。
@@ -92,9 +95,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.type === 'credential:login')
     return chrome.tabs.create({url: LOGIN_URL, active: true})
       .then(tab => mark(tab.id, 'started').then(() => respond({ok: true}))), true
-  if (message.type === 'credential:read-tab')
-    return readAnyTab().then(credential => respond(credential ? {ok: true, credential}
-      : {ok: false, error: '没有已登录的 GenAI 标签页，请先在官网登录。'})), true
   if (message.type === 'credential:set')
     return saveCredential(message.credential?.token)
       .then(credential => respond(credential ? {ok: true, credential} : {ok: false, error: '凭证无效或已过期。'})), true

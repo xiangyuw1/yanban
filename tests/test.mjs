@@ -12,6 +12,10 @@ const panel = () => {
   const fields = {}
   return {fields, get: id => fields[id] ??= stub()}
 }
+function fakeStorage(map) {
+  return { get length(){ return Object.keys(map).length }, key: i => Object.keys(map)[i] ?? null,
+    getItem: k => (k in map ? map[k] : null) }
+}
 const PANEL = ['token.js','genai.js','search.js','history.js','attachments.js','app.js'].map(f => readFileSync('js/' + f,'utf8')).join('\n')
 const jwt = (exp, username) => 'eyJhbGciOiJIUzI1NiJ9.' +
   Buffer.from(JSON.stringify({exp, username})).toString('base64url') + '.sIg_xxxx'
@@ -601,14 +605,13 @@ sw.chrome = {
     onRemoved:{addListener: fn => sw.events.removed = fn},
   },
   windows:{update: async (id, props) => { sw.events.focusedWindow = [id, props] }},
-  scripting:{executeScript: async ({target}) => [{result: [storageRead[target.tabId] ?? null, null]}]},
+  scripting:{executeScript: async ({func}) => [{result: func()}]},
   webNavigation:{onCommitted:{addListener: fn => sw.events.committed = fn}},
   runtime:{id:'ext', getURL: path => 'chrome-extension://abcdef/' + path,
     onMessage:{addListener: fn => sw.events.message = fn}},
   commands:{onCommand:{addListener: fn => sw.events.command = fn}},
 }
 sw.importScripts = file => runInNewContext(readFileSync(file,'utf8'), sw)
-const storageRead = {}
 runInNewContext(readFileSync('background.js','utf8'), sw)
 const ask = payload => new Promise(resolve => sw.events.message(typeof payload === 'string' ? {type:payload} : payload, {id:'ext'}, resolve))
 const commit = (tabId, url) => sw.events.committed({tabId, frameId:0, url})
@@ -636,10 +639,29 @@ assert.match((await ask('credential:get')).credential.account, /demo-user/)
 // 地址栏没有 token 时，走过 CAS 的标签页才允许读 localStorage 兜底
 await ask('credential:login')
 await commit(7, 'https://ids.shanghaitech.edu.cn/authserver/login?service=x')
-storageRead[7] = JSON.stringify({value: future, expire:'2026-12-16'})
-delete store.genaiCredential
-await commit(7, 'https://genai.shanghaitech.edu.cn/dialogue')
-assert.equal(store.genaiCredential.token, future, '兜底读取 localStorage')
+// 地址栏没有 token 时，扫已登录标签页的 storage 兜底：不依赖具体键名
+const localSeed = {}
+const sessionSeed = {}
+sw.localStorage = fakeStorage(localSeed)
+sw.sessionStorage = fakeStorage(sessionSeed)
+async function captureWithoutUrl(seed) {
+  for (const key of [...Object.keys(localSeed), ...Object.keys(sessionSeed)]) delete localSeed[key]
+  Object.assign(localSeed, seed)
+  delete store.genaiCredential
+  await ask('credential:login')                                    // 重新标记标签页 7（上次成功后已解除跟踪）
+  await commit(7, 'https://ids.shanghaitech.edu.cn/authserver/login?service=x')
+  await commit(7, 'https://genai.shanghaitech.edu.cn/dialogue')
+  return store.genaiCredential
+}
+assert.equal((await captureWithoutUrl({'pro__Access-Token': JSON.stringify({value: future, expire:'2026-12-16T00:00:00.000Z'})}))?.token, future,
+  '兜底认 vue-ls 的 {value,expire} 结构')
+assert.equal((await captureWithoutUrl({authToken: future}))?.token, future, '按 /token/i 匹配键名，不写死 pro__Access-Token')
+assert.equal((await captureWithoutUrl({'pro__sid': 'abc', 'pro__User-Token': future}))?.token, future, '任意含 token 的键都可')
+assert.equal(await captureWithoutUrl({'pro__sid': future, 'userInfo': 'x'}), undefined,
+  '值像 JWT 但键名不含 token 也不抓，避免误用无关凭据')
+assert.equal((await captureWithoutUrl({'pro__Access-Token': JSON.stringify({value: stale})}))?.token, undefined, '过期 token 仍然不采用')
+sw.localStorage = fakeStorage({})
+sw.sessionStorage = fakeStorage({})
 
 // 用户中途关掉登录页 → 不再跟踪该标签页
 sw.events.removed(7)
@@ -647,12 +669,9 @@ delete store.genaiCredential
 await commit(7, 'https://genai.shanghaitech.edu.cn?token=' + future)
 assert.equal(store.genaiCredential, undefined, '已关闭的标签页不再接管')
 
-storageRead[9] = stale
-assert.equal((await ask('credential:read-tab')).ok, false, '过期会话不回填')
-storageRead[9] = future
-assert.equal((await ask('credential:read-tab')).credential.token, future)
 await ask({type:'search-key:set', engine:'Tavily', key:'test-key', remember:true})
-sw.chrome.storage.session = mockSession()
+sw.chrome.storage.session = mockSession()          // 清掉登录流程跟踪标记
+await ask({type:'credential:set', credential:{token: future, exp: Date.now()+7200e3}})
 assert.equal((await ask('credential:get')).credential.token, future)
 assert.equal((await ask({type:'search-key:get', engine:'Tavily'})).key, 'test-key')
 await ask('credential:clear')

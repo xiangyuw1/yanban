@@ -70,7 +70,7 @@ $('question').onkeydown = event => {
 $('question').onfocus = () => { $('options').open = false }
 
 $('fill').hidden = $('pop').hidden = !extension
-$('login').hidden = $('grab').hidden = $('forget').hidden = $('wipe').hidden = !extension
+$('login').hidden = $('forget').hidden = $('wipe').hidden = !extension
 $('online').onchange = () => { if ($('online').checked) $('settings').open = true }
 
 function keyNote(engine, remembered) {
@@ -118,12 +118,6 @@ function showCredential(credential) {
 $('login').onclick = async () => {
   const result = await send({type:'credential:login'})
   say(result.ok ? '已打开官方登录页，完成登录后凭证自动回填并关闭该页。' : result.error)
-}
-$('grab').onclick = async () => {
-  const result = await send({type:'credential:read-tab'})
-  if (!result.ok) return say(result.error)
-  showCredential(result.credential)
-  say('已读取官网标签页的凭证。')
 }
 $('forget').onclick = async () => { await dropCredential(); held = null; setCred('凭证已清除。') }
 $('pop').onclick = async () => {
@@ -288,7 +282,7 @@ let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','attach','picker','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
+  for (const id of ['build','attach','picker','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
     $(id).disabled = active
   $("sessionList").inert = active
   if (!active) syncThink()
