@@ -23,7 +23,7 @@
 <a href="https://genai.shanghaitech.edu.cn/" target="_blank" rel="noreferrer">登录校内 GenAI ↗</a><section><button type="button" id="login">用校内账号登录</button><button type="button" id="grab">读取已登录页</button><button type="button" id="forget">清除凭证</button><button type="button" id="wipe">清除本机数据</button><button type="button" id="pop">↗ 独立页面</button></section>
 <section><input type="password" id="access" aria-label="访问令牌" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
 <p id="note">长度参数与保留轮数取自站点配置，界面不再提供修改（实测改它没有效果）。</p>
-<p id="cred">未连接。点「用校内账号登录」会打开官方登录页，凭证从跳转地址回填；学号密码只进入官方页面，本扩展不经手。已经在官网登录过可点「读取已登录页」。</p>
+<p id="cred">未连接。点「用校内账号登录」会打开官方登录页，登录令牌会保存在本机，过期后需重新登录；学号密码只进入官方页面，本扩展不经手。已经在官网登录过可点「读取已登录页」。</p>
 <section><select id="depth" aria-label="回答措辞（写入 system 提示词）">
   <option value="" data-hint="沿用模型默认风格。深度思考需单独开启。">默认措辞</option>
   <option value="brief" data-hint="直接给出答案，省略背景铺陈。">简洁</option>
@@ -37,7 +37,7 @@
   <option value="Exa" data-hint="提取网页正文，每条最多使用 1,200 个字符。">Exa</option>
 </select>
 <input id="key" type="password" autocomplete="off" placeholder="API Key" aria-label="搜索密钥"><button type="button" id="forgetKey">清除密钥</button></section>
-<p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 记住密钥到本次浏览器会话（内存，关浏览器即失效）</label></p>
+<p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 在本机记住密钥，重启浏览器后自动回填</label></p>
 <p id="keynote">密钥只留在本页输入框。</p></details>
 <article hidden id="result">
 <h2>本轮请求副本</h2><div id="sources"></div>

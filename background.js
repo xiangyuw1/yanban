@@ -26,7 +26,7 @@ async function unwatch(tabId) {
 async function saveCredential(token) {
   if (!jwtExpiry(token) || jwtExpiry(token) < Date.now()) return null
   const credential = {token, account: jwtAccount(token), exp: jwtExpiry(token), at: Date.now()}
-  await chrome.storage.session.set({[CREDENTIAL]: credential})
+  await chrome.storage.local.set({[CREDENTIAL]: credential})
   return credential
 }
 
@@ -82,10 +82,11 @@ chrome.commands.onCommand.addListener(command => { if (command === 'open-tab') o
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return respond({ok: false, error: '请求来源不可信。'})
   if (message.type === 'credential:get')
-    return chrome.storage.session.get(CREDENTIAL)
+    return chrome.storage.local.get(CREDENTIAL)
       .then(async stored => {
         const credential = stored[CREDENTIAL]
         const valid = credential && (!credential.exp || credential.exp > Date.now())
+        if (credential && !valid) await chrome.storage.local.remove(CREDENTIAL)
         return respond(valid ? {ok: true, credential} : {ok: false, error: '本机暂无有效凭证。'})
       }), true
   if (message.type === 'credential:login')
@@ -98,22 +99,22 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return saveCredential(message.credential?.token)
       .then(credential => respond(credential ? {ok: true, credential} : {ok: false, error: '凭证无效或已过期。'})), true
   if (message.type === 'credential:clear')
-    return chrome.storage.session.remove(CREDENTIAL).then(() => respond({ok: true})), true
+    return chrome.storage.local.remove(CREDENTIAL).then(() => respond({ok: true})), true
   if (message.type === 'search-key:set')
     return (async () => {
-      const all = (await chrome.storage.session.get(SEARCH_KEYS))[SEARCH_KEYS] || {}
+      const all = (await chrome.storage.local.get(SEARCH_KEYS))[SEARCH_KEYS] || {}
       if (message.remember && message.key) all[message.engine] = message.key
       else delete all[message.engine]
-      await chrome.storage.session.set({[SEARCH_KEYS]: all})
+      await chrome.storage.local.set({[SEARCH_KEYS]: all})
       respond({ok: true, remembered: !!all[message.engine], count: Object.keys(all).length})
     })(), true
   if (message.type === 'search-key:get')
     return (async () => {
-      const all = (await chrome.storage.session.get(SEARCH_KEYS))[SEARCH_KEYS] || {}
+      const all = (await chrome.storage.local.get(SEARCH_KEYS))[SEARCH_KEYS] || {}
       const key = all[message.engine]
       respond(key ? {ok: true, key, engine: message.engine} : {ok: false, error: '该引擎没有已保存的密钥。'})
     })(), true
   if (message.type === 'search-key:clear')
-    return chrome.storage.session.remove(SEARCH_KEYS).then(() => respond({ok: true})), true
+    return chrome.storage.local.remove(SEARCH_KEYS).then(() => respond({ok: true})), true
   return respond({ok: false, error: '未知请求。'})
 })

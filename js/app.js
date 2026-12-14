@@ -9,8 +9,7 @@ const readToken = () => held || $('access').value.trim()
 const newOption = (text, value) => { const el = document.createElement('option'); el.textContent = text; el.value = value; return el }
 const isImageModel = m => /image|dall|flux/i.test((m.aiType || '') + ' ' + (m.aiName || ''))
 
-// 凭证与检索密钥统一交给后台存 chrome.storage.session：面板与独立标签页共用，且不落磁盘。
-const saveCredential = credential => send({type:'credential:set', credential})
+// 后台用 chrome.storage.local 保存登录凭证和选择记住的检索密钥。
 const dropCredential = () => send({type:'credential:clear'})
 
 const markdown = markdownit({html:false, breaks:true}).disable('image')
@@ -76,7 +75,7 @@ $('online').onchange = () => { if ($('online').checked) $('settings').open = tru
 
 function keyNote(engine, remembered) {
   $('keynote').textContent = remembered
-    ? `已记住 ${engine} 密钥到本次浏览器会话（chrome.storage.session，关闭浏览器即失效）。`
+    ? `已记住 ${engine} 密钥到本机，重启浏览器后自动回填。`
     : `${engine} 密钥未保存，只留在本页输入框。`
 }
 async function rememberKey() {
@@ -94,6 +93,7 @@ $('engine').onchange = async () => {
   keyNote($('engine').value, !!found)
 }
 $('key').onchange = () => rememberKey()
+$('remember').onchange = rememberKey
 $('forgetKey').onclick = async () => {
   await send({type:'search-key:clear'})
   $('key').value = ''
@@ -109,7 +109,6 @@ function showCredential(credential) {
   }
   held = credential.token
   $('access').value = ''
-  saveCredential({token: credential.token, account: credential.account || jwtAccount(credential.token), exp: credential.exp || jwtExpiry(credential.token)})
   const left = Math.round((credential.exp - Date.now()) / 3.6e6 * 10) / 10
   setCred('已连接 ' + (credential.account || jwtAccount(credential.token) || '校内账号') + '，凭证剩余约 ' + (credential.exp ? left + ' 小时' : '未知时长')
     + '。')
@@ -150,6 +149,7 @@ async function openPageTab() {
 $('wipe').onclick = async () => {
   await Promise.all([dropCredential(), send({type:'search-key:clear'})])
   scrubDisk()
+  keyNote($('engine').value, false)
   held = null
   $('key').value = ''
   $('access').value = ''
@@ -168,7 +168,7 @@ scrubDisk()
 
 if (extension) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'session' && changes.genaiCredential?.newValue) showCredential(changes.genaiCredential.newValue)
+    if (area === 'local' && changes.genaiCredential?.newValue) showCredential(changes.genaiCredential.newValue)
   })
 }
 restore()

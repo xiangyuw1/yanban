@@ -479,7 +479,6 @@ const keyStore = {}
 let storageListener
 const live = jwt(Math.floor(Date.now()/1000) + 3600, 'demo-user')
 keyStore.Tavily = 'fixture-key'
-const saved = []
 let openedTabs = [], panelUpdated = null, panelFocused = null
 const ext = {
   ...webBag().env,
@@ -490,7 +489,6 @@ const ext = {
     runtime:{sendMessage: async message => {
       messages.push(message)
       if (message.type === 'credential:get') return {ok:true, credential:{token:live, account:'demo-user', exp:Date.now()+3600e3}}
-      if (message.type === 'credential:set') { saved.push(message.credential); return {ok:true, credential:message.credential} }
       if (message.type === 'search-key:set') {
         if (message.remember && message.key) keyStore[message.engine] = message.key
         else delete keyStore[message.engine]
@@ -513,16 +511,15 @@ runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), ext)
 runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), ext)
 runInNewContext(PANEL, ext)
 await new Promise(resolve => setImmediate(resolve))
-const sent = () => messages.filter(m => m.type !== 'credential:set').map(m => m.type)
+const sent = () => messages.map(m => m.type)
 assert.deepEqual(sent(), ['credential:get', 'search-key:get'], '打开侧栏即复用凭证与检索密钥')
-assert.ok(messages.some(m => m.type === 'credential:set'), '插件版接到的凭证同样经 background 落到 storage.session')
 assert.match(side.get('cred').textContent, /已连接 demo-user，凭证剩余约 1 小时/)
 assert.equal(side.get('access').value, '', 'token 不写进可见输入框')
 side.get('login').onclick()
 assert.deepEqual(sent(), ['credential:get', 'search-key:get', 'credential:login'])
-storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()+3600e3}}}, 'session')
+storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()+3600e3}}}, 'local')
 assert.match(side.get('cred').textContent, /已连接 demo-user/)
-storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()-1000}}}, 'session')
+storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()-1000}}}, 'local')
 assert.match(side.get('cred').textContent, /凭证已过期，请重新登录/)
 side.get('model').value = 'deepseek-chat'
 side.get('question').value = '无凭证发送'
@@ -577,12 +574,20 @@ assert.equal(keyStore.Tavily, undefined, '清除密钥')
 assert.equal(side.get('key').value, '')
 
 // ---------- background.js：跟随官方登录页取回凭证 ----------
+function mockSession() {
+  const data = {}
+  return {
+    get: async key => ({[key]:data[key]}),
+    set: async values => Object.assign(data, values),
+    remove: async key => { delete data[key] },
+  }
+}
 let uiTab = false
 const sw = {events: {}, store: {}, closed: [], URL, atob: s => Buffer.from(s, 'base64').toString('binary')}
 const store = sw.store
 sw.chrome = {
   sidePanel:{setPanelBehavior(){}},
-  storage:{session:{
+  storage:{session:mockSession(), local:{
     get: async key => key ? {[key]: store[key]} : {...store},
     set: async object => Object.assign(store, object),
     remove: async key => { delete store[key] },
@@ -646,8 +651,15 @@ storageRead[9] = stale
 assert.equal((await ask('credential:read-tab')).ok, false, '过期会话不回填')
 storageRead[9] = future
 assert.equal((await ask('credential:read-tab')).credential.token, future)
+await ask({type:'search-key:set', engine:'Tavily', key:'test-key', remember:true})
+sw.chrome.storage.session = mockSession()
+assert.equal((await ask('credential:get')).credential.token, future)
+assert.equal((await ask({type:'search-key:get', engine:'Tavily'})).key, 'test-key')
 await ask('credential:clear')
 assert.equal((await ask('credential:get')).ok, false, '清除后需要重新登录')
+store.genaiCredential = {token:stale, exp:Date.now()-1000}
+assert.equal((await ask('credential:get')).ok, false)
+assert.equal(store.genaiCredential, undefined)
 assert.equal((await ask('something:else')).ok, false)
 
 // background.js 里的同一套规则
@@ -692,7 +704,7 @@ await new Promise(r => setImmediate(r))
 assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '无关命令忽略')
 assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依赖后台消息，旧 SW 也不会报未知请求')
 
-// 插件版存储边界：只有 chrome.storage.session，磁盘上不残留
+// 清理旧网页存储，不影响扩展的 chrome.storage.local
 {
   const bag = webBag()
   bag.local.genaiCredential = JSON.stringify({token:'eyJ0eXAi.legacy.sig'})
@@ -975,8 +987,8 @@ assert.match(warmed.p.get('status').textContent, /^$/)
 
 const woken = panelWithCredential(valid)
 await new Promise(r => setTimeout(r, 40))
-woken.listener({genaiCredential:{newValue: valid}}, 'session')
-woken.listener({genaiCredential:{newValue: valid}}, 'session')
+woken.listener({genaiCredential:{newValue: valid}}, 'local')
+woken.listener({genaiCredential:{newValue: valid}}, 'local')
 await new Promise(r => setTimeout(r, 40))
 assert.equal(woken.calls(), 1, '凭证事件重复触发也不重复加载')
 await woken.p.get('refresh').onclick()
