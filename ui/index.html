@@ -2,34 +2,47 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>研伴 · GenAI</title>
 <link rel="stylesheet" href="style.css">
-<header><b><i>✳</i> 研伴</b><a href="https://genai.shanghaitech.edu.cn/" target="_blank" rel="noreferrer">登录校内 GenAI ↗</a></header>
-<main>
-<small>SHANGHAITECH　 /　 GENAI</small>
-<h1>今天想研究什么？</h1>
-<details open><summary>GenAI 连接</summary>
-<section><button type="button" id="login">用校内账号登录</button><button type="button" id="grab">读取已登录页</button><button type="button" id="forget">清除凭证</button></section>
-<section><input type="password" id="access" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
-<p id="cred">未连接。点“用校内账号登录”会打开官方登录页，凭证从跳转地址回填，学号密码不经过本扩展。</p></details>
-<section><select id="model" aria-label="模型"><option value="deepseek-chat">deepseek-chat</option></select>
-<label>maxToken <input id="limit" type="number" min="1" max="30000" value="30000"></label><button id="reset">新对话</button></section>
-<div id="thread"></div>
-<form id="compose">
-<textarea id="question" required maxlength="5000" placeholder="输入你的问题…" aria-label="问题"></textarea>
-<footer><label><input type="checkbox" id="online" checked> 外部检索</label>
-<label><input type="checkbox" id="native" title="校方检索同一问题两次结果零重叠（实测 Jaccard 0.00），且只给约 100 字摘要，建议只作补充"> 校方检索 netGo</label>
-<label><input type="checkbox" id="think"> 深度思考</label>
-<select id="depth" aria-label="思考偏好（提示词）"><option value="">默认措辞</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
-<button id="build">发送 ↑</button><button type="button" id="stop" hidden>停止</button></footer></form>
-<p>默认走外部检索（Tavily/Brave/Exa，给到正文片段）；没填密钥时自动退回校方 netGo 并提示。校方 netGo 只作补充来源，结果与来源列表会合并去重、把招标采购类公告排到最后。深度思考是后端布尔开关，档位由模型决定。</p>
+<header>
+<b><i>✳</i> 研伴</b>
+<select id="model" aria-label="模型"><option value="deepseek-chat">deepseek-chat</option></select>
+
+<button id="reset">＋ 新对话</button>
+<details id="options"><summary>设置</summary>
+<div class="panel">
+<h2>GenAI 连接</h2>
+<a href="https://genai.shanghaitech.edu.cn/" target="_blank" rel="noreferrer">登录校内 GenAI ↗</a><section><button type="button" id="login">用校内账号登录</button><button type="button" id="grab">读取已登录页</button><button type="button" id="forget">清除凭证</button></section>
+<section><input type="password" id="access" aria-label="访问令牌" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
+<p id="cred">未连接。点“用校内账号登录”会打开官方登录页，凭证从跳转地址回填，学号密码不经过本扩展。</p>
+<section><label>maxToken <input id="limit" type="number" min="1" max="30000" value="30000"></label><select id="depth" aria-label="思考偏好（提示词）"><option value="">默认措辞</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
+</section>
 <details id="settings"><summary>检索设置</summary>
 <section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
 <input id="key" type="password" autocomplete="off" placeholder="API Key" aria-label="搜索密钥"><button type="button" id="forgetKey">清除密钥</button></section>
 <p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 记住密钥到浏览器关闭（只在内存，不写磁盘）</label></p>
 <p id="keynote">密钥只留在本页输入框。</p></details>
-<p id="status" role="status"></p>
 <article hidden id="result">
 <h2>本轮请求副本</h2><div id="sources"></div>
 <textarea id="draft" aria-label="可编辑的发送内容"></textarea>
 <footer><button id="copy">复制全文</button><button hidden id="fill">填入官网</button></footer>
 <p>可编辑副本并复制到官网，修改不会改变已发送的内容。</p></article>
-</main><script src="token.js"></script><script src="genai.js"></script><script src="app.js"></script></html>
+
+</div></details>
+</header>
+<main>
+<div id="thread" role="log" aria-label="对话记录"></div>
+<div class="dock">
+<h1><i>✳</i>今天想研究什么？</h1>
+<form id="compose">
+<textarea id="question" rows="2" required maxlength="5000" placeholder="输入你的问题…" aria-label="问题"></textarea>
+<footer><label><input type="checkbox" id="online" checked> 外部检索</label>
+<label><input type="checkbox" id="native" title="校方检索同一问题两次结果零重叠（实测 Jaccard 0.00），且只给约 100 字摘要，建议只作补充"> 校方检索</label>
+<label><input type="checkbox" id="think"> 深度思考</label>
+
+<button id="build" aria-label="发送" title="发送 (Enter)">↑</button>
+<button type="button" id="stop" hidden>停止</button>
+</footer></form>
+<p id="status" role="status"></p>
+</div>
+</main>
+<script src="markdown-it.min.js"></script>
+<script src="token.js"></script><script src="genai.js"></script><script src="app.js"></script></html>

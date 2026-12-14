@@ -8,6 +8,22 @@ let models = new Map()
 const readToken = () => held || $('access').value.trim()
 const isImageModel = m => /image|dall|flux/i.test((m.aiType || '') + ' ' + (m.aiName || ''))
 
+const markdown = markdownit({html:false, breaks:true}).disable('image')
+markdown.validateLink = url => /^https?:\/\//i.test(url)
+markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+  tokens[index].attrSet('target', '_blank')
+  tokens[index].attrSet('rel', 'noopener noreferrer')
+  return renderer.renderToken(tokens, index, options)
+}
+
+if (!extension) setCred('请在此填写校方授权的 API 访问令牌。')
+$('question').onkeydown = event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  if (!$('build').disabled) $('compose').requestSubmit()
+}
+$('question').onfocus = () => { $('options').open = false }
+
 $('fill').hidden = !extension
 $('login').hidden = $('grab').hidden = $('forget').hidden = !extension
 $('rememberWrap').hidden = $('forgetKey').hidden = !extension
@@ -104,8 +120,11 @@ $('compose').onsubmit = async event => {
   const token = readToken()
   const model = $('model').value
   const limit = Number($('limit').value)
+  const invalidLimit = !Number.isInteger(limit) || limit < 1 || limit > 30000
+  if (!token || invalidLimit) $('options').open = true
   if (!token) return say(extension ? '请先用校内账号登录，或粘贴访问令牌。' : '请先填写校方授权的 API 访问令牌。')
-  if (!Number.isInteger(limit) || limit < 1 || limit > 30000) return say('maxToken 应为 1 至 30000 的整数。')
+  if (invalidLimit) return say('maxToken 应为 1 至 30000 的整数。')
+  $('options').open = false
   busy(true)
   $('sources').replaceChildren()
   say('')
@@ -146,7 +165,7 @@ $('compose').onsubmit = async event => {
       setCred('凭证已失效，请重新登录。')
     }
     say(message)
-  } finally { busy(false) }
+  } finally { busy(false); $('question').focus() }
 }
 
 $('copy').onclick = async () => {
@@ -181,6 +200,7 @@ let controller
 function busy(active) {
   for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey'])
     $(id).disabled = active
+  if (!active) syncThink()
 }
 $('refresh').onclick = async () => {
   if (!readToken()) return say('请先登录，或填写 API 访问令牌。')
@@ -242,6 +262,15 @@ function renderTurn(query) {
   meta.hidden = true
   turn.append(title, think, reply, links, meta)
   $('thread').append(turn)
+  const thread = $('thread')
+  thread.scrollTop = thread.scrollHeight
+  let timer
+  function renderReply() {
+    timer = null
+    const follow = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 80
+    reply.innerHTML = markdown.render(text)
+    if (follow) thread.scrollTop = thread.scrollHeight
+  }
   let text = '', thought = '', rows = []
   function paint() {
     const merged = mergeSources(rows)
@@ -260,7 +289,14 @@ function renderTurn(query) {
   }
   const card = {
     text: () => text,
-    content(chunk) { text += chunk; reply.append(chunk) },
+    content(chunk) {
+      text += chunk
+      if (!timer) timer = setTimeout(renderReply, 60)
+    },
+    finish() {
+      clearTimeout(timer)
+      renderReply()
+    },
     reasoning(chunk) {
       thought += chunk
       think.hidden = false
@@ -315,6 +351,7 @@ async function chat(aiType, maxToken, query, chatInfo, external) {
     turn.fail()
     throw error
   } finally {
+    turn.finish()
     controller = null
     $('stop').hidden = true
   }

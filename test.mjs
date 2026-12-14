@@ -6,7 +6,7 @@ const stub = () => ({
   value:'', textContent:'', hidden:null, disabled:null, checked:false, open:false, title:'',
   className:'', appended:[], options:[],
   replaceChildren(){ this.appended = [] }, append(...items){ this.appended.push(...items) },
-  add(option){ this.options.push(option) },
+  focus(){}, add(option){ this.options.push(option) },
 })
 const panel = () => {
   const fields = {}
@@ -111,7 +111,7 @@ const getElementById = byId
 let request, asked = []
 const context = {
   document:{getElementById, createElement: () => stub()}, location:{protocol:'https:'},
-  AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
+  clearTimeout, AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
   Option: class {constructor(text,value){this.text=text;this.value=value}},
   fetch: async (url, options={}) => {
     asked.push(url)
@@ -123,6 +123,7 @@ const context = {
       : {results: results.map(r => ({...r, content: String(url).includes('exa') ? undefined : r.content, description: undefined}))}}
   },
 }
+runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), context)
 runInNewContext(readFileSync('ui/app.js','utf8'), context)
 runInNewContext(readFileSync('ui/genai.js','utf8'), context)
 const submit = () => fields.compose.onsubmit({preventDefault(){}})
@@ -282,7 +283,7 @@ const live = jwt(Math.floor(Date.now()/1000) + 3600, 'demo-user')
 keyStore.Tavily = 'fixture-key'
 const ext = {
   document:{getElementById: side.get, createElement: () => stub()}, location:{protocol:'chrome-extension:'},
-  AbortSignal, setTimeout, URL, TextDecoderStream, AbortController,
+  clearTimeout, AbortSignal, setTimeout, URL, TextDecoderStream, AbortController,
   Option: class {constructor(text,value){this.text=text;this.value=value}},
   chrome:{
     runtime:{sendMessage: async message => {
@@ -303,6 +304,7 @@ const ext = {
   fetch: async (url, options={}) => {request = {url, options}; return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')},
 }
 side.get('engine').value = 'Tavily'
+runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), ext)
 runInNewContext(readFileSync('ui/app.js','utf8'), ext)
 runInNewContext(readFileSync('ui/genai.js','utf8'), ext)
 await new Promise(resolve => setImmediate(resolve))
@@ -431,3 +433,17 @@ assert.equal((await ask({type:'search-key:get', engine:'Exa'})).ok, false, 'reme
 await ask({type:'search-key:set', engine:'Brave', key:'k-brave', remember:true})
 await ask({type:'search-key:clear'})
 assert.equal((await ask({type:'search-key:get', engine:'Brave'})).ok, false)
+
+// 流式片段合并后渲染，保留原文供多轮上下文使用。
+const mdTurn = context.renderTurn('Markdown')
+const raw = '# 标题\n\n**加粗**\n\n|列|\n|---|\n|值|\n\n```js\nx < y\n```\n\n<img src=x> [链接](javascript:bad)'
+mdTurn.content(raw.slice(0, 8))
+mdTurn.content(raw.slice(8))
+mdTurn.finish()
+const html = fields.thread.appended.at(-1).appended.find(el => el.className === 'reply').innerHTML
+assert.equal(mdTurn.text(), raw)
+assert.match(html, /<h1>标题<\/h1>/)
+assert.match(html, /<strong>加粗<\/strong>/)
+assert.match(html, /<table>/)
+assert.match(html, /x &lt; y/)
+assert.doesNotMatch(html, /<img|href="javascript:/)
