@@ -1,0 +1,8 @@
+{
+ "manifest_version":3,"name":"研伴 · GenAI","version":"1.0",
+ "permissions":["sidePanel","scripting"],
+ "host_permissions":["https://genai.shanghaitech.edu.cn/*","https://api.tavily.com/*","https://api.search.brave.com/*","https://api.exa.ai/*"],
+ "action":{"default_title":"打开研伴"},
+ "side_panel":{"default_path":"index.html"},
+ "background":{"service_worker":"background.js"}
+}

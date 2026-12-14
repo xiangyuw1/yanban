@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研伴 · GenAI</title>
+<link rel="stylesheet" href="style.css">
+<header><b><i>✳</i> 研伴</b><a href="https://genai.shanghaitech.edu.cn/" target="_blank" rel="noreferrer">登录校内 GenAI ↗</a></header>
+<main>
+<small>SHANGHAITECH　 /　 GENAI</small>
+<h1>今天想研究什么？</h1>
+<form id="compose">
+<textarea id="question" required maxlength="5000" placeholder="输入你的问题…" aria-label="问题"></textarea>
+<footer><label><input type="checkbox" id="online"> 联网搜索</label>
+<select id="depth" aria-label="思考偏好（提示词）"><option value="">默认思考</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
+<button id="build">整理问题 ↑</button></footer></form>
+<p>思考偏好通过提示词表达。开启搜索会将本次问题发送给所选服务。</p>
+<details id="settings"><summary>搜索设置</summary>
+<section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
+<input id="key" type="password" autocomplete="off" placeholder="API Key · 仅本页临时使用" aria-label="搜索密钥"></section></details>
+<p id="status" role="status"></p>
+<article hidden id="result">
+<h2>发送预览</h2><div id="sources"></div>
+<textarea id="draft" aria-label="可编辑的发送内容"></textarea>
+<footer><button id="copy">复制全文</button><button hidden id="fill">填入官网</button></footer>
+<p>请在官网选择模型、确认发送并查看回复。</p></article>
+</main><script src="app.js"></script></html>
