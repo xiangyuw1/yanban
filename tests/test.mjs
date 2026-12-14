@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const stub = () => ({
   value:'', textContent:'', hidden:null, disabled:null, checked:false, open:false, title:'',
   className:'', appended:[], options:[],
-  replaceChildren(){ this.appended = [] }, append(...items){ this.appended.push(...items) },
+  replaceChildren(){ this.appended = []; this.options = [] }, append(...items){ this.appended.push(...items) },
   focus(){}, add(option){ this.options.push(option) },
 })
 const panel = () => {
@@ -193,6 +193,7 @@ function router(script) {
     const u = String(url)
     calls.push({url:u, options})
     if (u.includes('aiModel/list')) return {ok:true, json: modelJson}
+    if (u.includes('base-config/detail')) return {ok:true, json: async () => ({success:true, result:{maxTokens: 8192, messageRound: 30}})}
     if (u.includes('chat/start/chat')) return sse(script(chatCalls(calls).length))
     return providerShape(u)
   }
@@ -295,6 +296,23 @@ const kept = JSON.parse(chatCalls(calls).at(-1).options.body)
 assert.ok(JSON.stringify(kept.messages).includes('example.org'), '勾选后材料进入上下文')
 assert.ok(JSON.stringify(kept.messages).includes('<search>'), '并保留了检索请求这一轮')
 getElementById('keepMaterials').checked = false
+
+// maxToken 不再由用户设定，改用 /base-config/detail 的站点配置
+context.fetch = async (url, options={}) => {
+  const u = String(url)
+  calls.push({url:u, options})
+  if (u.includes('aiModel/list')) return {ok:true, json: modelJson}
+  if (u.includes('base-config/detail')) return {ok:true, json: async () => ({success:true, result:{maxTokens: 8192, messageRound: 30}})}
+  return sse(ANSWER_TURN)
+}
+await getElementById('refresh').onclick()
+assert.match(fields.status.textContent, /长度参数 8192、平台保留 30 轮/, '站点配置在状态栏里可见')
+getElementById('question').value = '配置驱动的请求'
+getElementById('online').checked = false
+await submit()
+const configured = JSON.parse(chatCalls(calls).at(-1).options.body)
+assert.equal(configured.maxToken, 8192, 'maxToken 用站点配置，而不是界面输入')
+assert.equal(configured.chatGroupId.match(/^\d{19}$/) ? 'ok' : 'bad', 'ok', '会话 id 仍是 19 位')
 
 const web = {fields, get: byId, context}
 context.fetch = async (url, options={}) => {request = {url, options}; return {ok:true, json: modelJson}}
@@ -476,7 +494,6 @@ storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp
 assert.match(side.get('cred').textContent, /已连接 demo-user/)
 storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()-1000}}}, 'session')
 assert.match(side.get('cred').textContent, /凭证已过期，请重新登录/)
-side.get('limit').value = '30000'
 side.get('model').value = 'deepseek-chat'
 side.get('question').value = '无凭证发送'
 request = null
@@ -522,7 +539,6 @@ await side.get('key').onchange()
 assert.equal(keyStore.Tavily, 'rotated-key')
 side.get('question').value = '带密钥提问'
 side.get('access').value = 'fixture'
-side.get('limit').value = '30000'
 side.get('online').checked = true
 await side.get('compose').onsubmit({preventDefault(){}})
 assert.equal(keyStore.Tavily, 'rotated-key', '发送时也会顺带保存当前密钥')
@@ -777,7 +793,6 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
   runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), env)
   runInNewContext(PANEL, env)
   p.get('access').value = 'fixture'
-  p.get('limit').value = '30000'
   p.get('online').checked = false
   p.get('native').checked = false
   await p.get('historyBtn').onclick()

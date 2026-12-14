@@ -210,11 +210,8 @@ $('compose').onsubmit = async event => {
   if (!query) return say('请输入问题。')
   const token = readToken()
   const model = $('model').value
-  const limit = Number($('limit').value)
-  const invalidLimit = !Number.isInteger(limit) || limit < 1 || limit > 30000
-  if (!token || invalidLimit) $('options').open = true
+  if (!token) $('options').open = true
   if (!token) return say(extension ? '请先用校内账号登录，或粘贴访问令牌。' : '请先填写校方授权的 API 访问令牌。')
-  if (invalidLimit) return say('maxToken 应为 1 至 30000 的整数。')
   $('options').open = false
   busy(true)
   $('sources').replaceChildren()
@@ -231,7 +228,7 @@ $('compose').onsubmit = async event => {
     rememberKey()
     $('draft').value = [query, style && `（措辞）${style}`].filter(Boolean).join('\n\n')
     $('result').hidden = false
-    await chat(model, limit, query, query, style)
+    await chat(model, query, style)
     if (notice) say(notice)
   } catch(error) {
     const message = error.name === 'AbortError' ? '已停止，本轮未加入上下文。'
@@ -271,12 +268,24 @@ $('fill').onclick = async () => {
   } catch { say('请先打开并登录 GenAI 聊天页，或复制后粘贴。') }
 }
 
+// 平台配置里的长度参数：实测 maxToken 不影响输出长度也不做请求校验（GPT/DeepSeek/GLM 上
+// maxToken=8 仍输出 4276 字），官网自己就固定用 base-config 的值，所以我们也不摆到界面上。
+const config = { maxTokens: 16384, messageRound: 0 }
+async function loadConfig(token) {
+  const data = await (await request('base-config/detail', token, {signal: AbortSignal.timeout(15000)})).json()
+  if (data.success && data.result?.maxTokens) {
+    config.maxTokens = Number(data.result.maxTokens) || config.maxTokens
+    config.messageRound = Number(data.result.messageRound) || 0
+  }
+  return config
+}
+
 const historyMessages = []
 let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','historyBtn','reload','find','more','keepMaterials'])
+  for (const id of ['build','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','historyBtn','reload','find','more','keepMaterials'])
     $(id).disabled = active
   if (!active) syncThink()
 }
@@ -296,7 +305,9 @@ $('refresh').onclick = async () => {
       $('model').add(newOption(m.simpleName || m.aiName || m.aiType, m.aiType))
     }
     syncThink()
-    say('模型列表已更新，'+records.length+' 个模型、'+[...models.values()].filter(m=>m.think).length+' 个可开深度思考。')
+    try { await loadConfig(readToken()) } catch {}
+    say('模型列表已更新，'+records.length+' 个模型、'+[...models.values()].filter(m=>m.think).length+' 个可开深度思考。'+
+      `（长度参数 ${config.maxTokens}、平台保留 ${config.messageRound || '不限'} 轮，均取自站点配置）`)
   } catch { say('模型加载失败，请检查凭证、网络和跨域权限。') }
   finally { busy(false) }
 }
@@ -452,7 +463,8 @@ function streamHandlers(turn) {
   return handlers
 }
 
-async function chat(aiType, maxToken, question, chatInfo, style) {
+async function chat(aiType, question, style) {
+  const chatInfo = question
   controller = new AbortController()
   $('stop').hidden = false
   say('等待 GenAI 回复…')
@@ -463,7 +475,7 @@ async function chat(aiType, maxToken, question, chatInfo, style) {
   const payloadFor = (extra, finalText, withPrompt) => {
     const payload = {chatInfo: finalText, messages: [...historyMessages, ...extra], type:'3', stream:true,
       aiType, aiSecType:'1', promptTokens:0, chatGroupId: groupId,
-      rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken}
+      rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken: config.maxTokens}
     if (info.think && $('think').checked) payload.thinking = true
     if ($('native').checked) payload.netGo = true
     const system = systemText(agentic && withPrompt, style)
