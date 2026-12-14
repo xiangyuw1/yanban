@@ -20,7 +20,7 @@
 - **搜索来源看得见**：官网联网（`netGo`）实际会把检索结果发给客户端，只是页面不展示。这里渲染成可点击的来源列表（实测 20 条，带标题与摘要），并在状态栏显示 `searching` / `searched` 阶段。
 - **思维链**：`delta.reasoning_content` 折叠展示并标字数。部分模型即使不开思考也会返回（实测 GLM-5.3-Flash 不开思考仍有 525 字符）。
 - **深度思考是真的开关**：勾选后向上游发 `thinking: true`，且只对模型列表里 `enableDeepThink=1` 的模型开放——后端只认这个布尔，档位（`reasoning_effort: high/medium`）写在平台的模型注册表里，调用方无法覆盖。想做“等级”只能换模型，界面上把每个模型的注入值作为只读提示给出。证据见 `~/projects/GenAI2OpenAI/docs/深度思考参数实测.md`。
-- **外部检索**：换成 Tavily / Brave / Exa，把带编号的资料写进问题，用来绕开校方检索的排序质量。密钥只在页面输入框里，切换服务即清空。
+- **外部检索**：换成 Tavily / Brave / Exa，把带编号的资料写进问题。**事实型与时效型问题优先用它**——校方 `netGo` 同一问题连调两次，20 条 URL 零重叠（Jaccard 0.00），且只给约 100 字符截断摘要，见 `docs/联网搜索实测.md`。密钥只在页面输入框里，切换服务即清空。
 - **多轮上下文 + 用量**：每轮携带此前问答；回答尾部给出 `prompt / completion / total` token 数。图片模型不进聊天下拉。
 
 ## 实测到的接口事实（2026-12-14）
@@ -32,6 +32,7 @@
 | SSE 结束顺序 | `finish_reason` → `data: [DONE]` → **再补一帧** `data:{"other":"…"}`（token 用量 + `netResults.links`）→ 服务端关闭连接。收到 `[DONE]` 就返回会丢掉来源，本实现排空后再收尾 |
 | 请求 DTO | `thinking` / `netGo` / `stream` 为布尔，`maxToken` / `promptTokens` 为整数；`reasoning_effort`、`chat_template_kwargs`、`params`、`headers` 等一律被静默丢弃 |
 | 模型可用性 | 平台列表随账号权限变化（本账号在售 8 个文本模型，7 个可开思考）；`showStatusList=2,3` 会带出已下架仍可调用或无权限的条目 |
+| 检索可复现性 | 同一问题两次 `netGo` 调用：20 条 URL 零重叠（Jaccard 0.00），`library.*` 命中 3 条 vs 0 条；单批结果里可混入互斥叙事。详见 `docs/联网搜索实测.md` |
 
 ## 运行
 
