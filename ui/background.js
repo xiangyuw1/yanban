@@ -65,6 +65,19 @@ chrome.webNavigation.onCommitted.addListener(async details => {
 
 chrome.tabs.onRemoved.addListener(tabId => unwatch(tabId).catch(() => {}))
 
+// 同一个 index.html 既能当侧栏，也能开成整页标签；已开着就聚焦，别叠一堆副本。
+async function openTab() {
+  const url = chrome.runtime.getURL('index.html')
+  const [existing] = await chrome.tabs.query({url})
+  if (existing) {
+    await chrome.tabs.update(existing.id, {active: true})
+    if (existing.windowId != null) await chrome.windows.update(existing.windowId, {focused: true})
+    return existing.id
+  }
+  return (await chrome.tabs.create({url})).id
+}
+chrome.commands.onCommand.addListener(command => { if (command === 'open-tab') openTab() })
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return respond({ok: false, error: '请求来源不可信。'})
   if (message.type === 'credential:get')
@@ -85,6 +98,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       .then(credential => respond(credential ? {ok: true, credential} : {ok: false, error: '凭证无效或已过期。'})), true
   if (message.type === 'credential:clear')
     return chrome.storage.session.remove(CREDENTIAL).then(() => respond({ok: true})), true
+  if (message.type === 'ui:open-tab') return openTab().then(tabId => respond({ok: true, tabId}), () => respond({ok: true}))
   if (message.type === 'search-key:set')
     return (async () => {
       const all = (await chrome.storage.session.get(SEARCH_KEYS))[SEARCH_KEYS] || {}

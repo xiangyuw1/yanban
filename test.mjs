@@ -389,6 +389,7 @@ assert.equal(keyStore.Tavily, undefined, '清除密钥')
 assert.equal(side.get('key').value, '')
 
 // ---------- background.js：跟随官方登录页取回凭证 ----------
+let uiTab = false
 const sw = {events: {}, store: {}, closed: [], URL, atob: s => Buffer.from(s, 'base64').toString('binary')}
 const store = sw.store
 sw.chrome = {
@@ -399,14 +400,19 @@ sw.chrome = {
     remove: async key => { delete store[key] },
   }},
   tabs:{
-    create: async ({url}) => { sw.events.created = url; return {id:7} },
+    create: async ({url}) => { sw.events.created = url; return {id: uiTab ? 12 : 7} },
     remove: async id => sw.closed.push(id),
-    query: async () => [{id:9}],
+    query: async ({url} = {}) => !url ? [] : String(url).includes('index.html')
+      ? (uiTab ? [{id:12, windowId:2}] : []) : [{id:9}],
+    update: async (id, props) => { sw.events.updated = [id, props] },
     onRemoved:{addListener: fn => sw.events.removed = fn},
   },
+  windows:{update: async (id, props) => { sw.events.focusedWindow = [id, props] }},
   scripting:{executeScript: async ({target}) => [{result: [storageRead[target.tabId] ?? null, null]}]},
   webNavigation:{onCommitted:{addListener: fn => sw.events.committed = fn}},
-  runtime:{id:'ext', onMessage:{addListener: fn => sw.events.message = fn}},
+  runtime:{id:'ext', getURL: path => 'chrome-extension://abcdef/' + path,
+    onMessage:{addListener: fn => sw.events.message = fn}},
+  commands:{onCommand:{addListener: fn => sw.events.command = fn}},
 }
 sw.importScripts = file => runInNewContext(readFileSync('ui/' + file,'utf8'), sw)
 const storageRead = {}
@@ -597,3 +603,17 @@ assert.doesNotMatch(html, /<img|href="javascript:/)
   runInNewContext(readFileSync('ui/bridge.js','utf8'), noOpener)
   assert.equal(posts.length, 2, '不是我们打开的窗口就不投递')
 }
+
+// 整页标签：没有就新建，已有就聚焦，不叠副本
+assert.equal((await ask({type:'ui:open-tab'})).ok, true)
+assert.equal(sw.events.created, 'chrome-extension://abcdef/index.html', '后台直接开扩展页面')
+uiTab = true
+delete sw.events.created
+await ask({type:'ui:open-tab'})
+assert.equal(sw.events.created, undefined, '已开着的就不新建')
+assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]')
+assert.equal(JSON.stringify(sw.events.focusedWindow), '[2,{"focused":true}]')
+sw.events.command('open-tab')
+assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '快捷键走同一条路径')
+sw.events.command('other')
+assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '无关命令忽略')

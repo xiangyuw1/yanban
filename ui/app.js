@@ -64,6 +64,7 @@ $('question').onkeydown = event => {
 $('question').onfocus = () => { $('options').open = false }
 
 $('fill').hidden = !extension
+$('pop').hidden = !extension
 $('persistWrap').hidden = $('bridgeWrap').hidden = extension
 $('online').onchange = () => { if ($('online').checked) $('settings').open = true }
 
@@ -157,6 +158,10 @@ $('grab').onclick = async () => {
   say('已读取官网标签页的凭证。')
 }
 $('forget').onclick = async () => { await dropCredential(); held = null; setCred('凭证已清除。') }
+$('pop').onclick = async () => {
+  const result = await send({type:'ui:open-tab'})
+  say(result.ok ? '已聚焦或新建独立标签页，侧栏那份仍在（快捷键 Alt + Shift + G）。' : result.error)
+}
 $('wipe').onclick = async () => {
   await Promise.all([dropCredential(), store.del('genaiSearchKeys')])
   held = null

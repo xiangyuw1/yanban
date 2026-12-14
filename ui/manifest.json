@@ -1,8 +1,39 @@
 {
- "manifest_version":3,"name":"研伴 · GenAI","version":"1.1",
- "permissions":["sidePanel","scripting","webNavigation","storage"],
- "host_permissions":["https://genai.shanghaitech.edu.cn/*","https://api.tavily.com/*","https://api.search.brave.com/*","https://api.exa.ai/*"],
- "action":{"default_title":"打开研伴"},
- "side_panel":{"default_path":"index.html"},
- "background":{"service_worker":"background.js"}
+ "manifest_version": 3,
+ "name": "研伴 · GenAI",
+ "version": "1.2",
+ "permissions": [
+  "sidePanel",
+  "scripting",
+  "webNavigation",
+  "storage"
+ ],
+ "host_permissions": [
+  "https://genai.shanghaitech.edu.cn/*",
+  "https://api.tavily.com/*",
+  "https://api.search.brave.com/*",
+  "https://api.exa.ai/*"
+ ],
+ "action": {
+  "default_title": "打开研伴"
+ },
+ "side_panel": {
+  "default_path": "index.html"
+ },
+ "background": {
+  "service_worker": "background.js"
+ },
+ "options_ui": {
+  "page": "index.html",
+  "open_in_tab": true
+ },
+ "commands": {
+  "open-tab": {
+   "suggested_key": {
+    "default": "Alt+Shift+G",
+    "mac": "MacCtrl+Shift+G"
+   },
+   "description": "在新标签页打开研伴"
+  }
+ }
 }

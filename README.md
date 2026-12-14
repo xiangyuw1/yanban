@@ -11,6 +11,8 @@
 3. 登录完成后跳转地址形如 `https://genai.shanghaitech.edu.cn?token=…`，扩展从地址栏取回 token 并自动关闭该标签页。地址栏没有 token 时，退而读该标签页的 `localStorage['pro__Access-Token']`（仅在你点过按钮、且本标签页确实走过 IDS 之后）。
 4. 已经在官网登录过，可直接点“读取已登录页”。
 
+想整页用而不是侧栏（同一个 `index.html`，功能完全一致）：设置面板里的「↗ 独立页面」按钮、快捷键 <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>，或 `chrome://extensions` → 详情 → 扩展程序选项。已开过就聚焦不叠副本；侧栏与标签页共享同一份凭证与密钥，但对话记录各自独立（每个文档自己的内存）。桌面宽度下正文列固定 760px 居中，实测无横向溢出。
+
 服务器托管的网页版做不到跨站抓取：`/htk/user/login` 与 `/htk/oauth/callback` 对外站 Origin 返回 403 `Invalid CORS request`，跨站 fetch 也读不到 302 的 `Location`。所以下面「部署到服务器」一节给了两条替代路——装桥接脚本自动回填，或登录后把 `?token=` 手工粘贴。
 
 token 是 HS256 JWT，有效期 24 小时（`exp` = 签发 + 86400），过期即从存储清除并提示重新登录；它不进输入框、不回显、不打进日志。存储位置见下面的矩阵。
