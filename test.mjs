@@ -42,7 +42,7 @@ assert.equal(helpers.jwtExpiry('garbage'), null)
 // ---------- genai.js：流式协议 ----------
 const parsed = []
 const stream = runInNewContext(readFileSync('ui/genai.js','utf8') +
-  ';({streamReply, parseOther})', {TextDecoderStream, setTimeout, Promise})
+  ';({streamReply, parseOther, mergeSources})', {TextDecoderStream, setTimeout, Promise})
 const frames = [
   'data: {"stage":"searching"}',
   'data:{"stage":"searched","count":20}',
@@ -70,6 +70,41 @@ await assert.rejects(stream.streamReply(new Response('data: {}'), () => {}), /�
 await assert.rejects(stream.streamReply(new Response('data: {"success":false,"message":"该模型无使用权限"}'), () => {}), /该模型无使用权限/)
 await stream.streamReply(new Response('data: {"choices":[{"delta":{"content":"x"},"finish_reason":"length"}]}\ndata: [DONE]\n\n'), () => {})
 
+// mergeSources：转载镜像去重、非 http 丢弃、采购公告降权
+const mirror = stream.mergeSources([
+  {url:'https://finance.eastmoney.com/a/202610293912783266.html', title:'投票结果10:2,美联储不加息,沃什宣布减少利率决议次数', from:'校方'},
+  {url:'https://news.qq.com/rain/a/20261029A0223P00', title:'投票结果10:2，美联储不加息，沃什宣布减少利率决议次数', from:'校方'},
+  {url:'https://www.sohu.com/a/1094127636_115362?scm=10004.1242260', title:'投票结果 10:2 美联储不加息 沃什宣布减少利率决议次数', from:'校方'},
+  {url:'https://api.exa.ai/x', title:'空', from:'外部'},
+  {url:'javascript:evil', title:'坏', from:'外部'},
+  {url:'https://lib.example/faq', title:'图书馆讨论室预约及签到规则是什么?', from:'校方'},
+  {url:'https://www.shanghaitech.edu.cn/2026/1209/c1428a1130635/page.htm', title:'上海科技大学游泳健身中心智能场馆设备租赁服务询价公告', from:'校方'},
+])
+assert.deepEqual([...mirror].map(r => r.url), [
+  'https://finance.eastmoney.com/a/202610293912783266.html',
+  'https://api.exa.ai/x',
+  'https://lib.example/faq',
+  'https://www.shanghaitech.edu.cn/2026/1209/c1428a1130635/page.htm',
+], '同稿镜像只留一条，坏协议丢弃，询价公告排到最后')
+assert.equal(stream.mergeSources([{url:'https://a/x', title:'Slide 1'}, {url:'https://a/y', title:'Slide 1'}]).length, 2,
+  '短标题不作为去重键')
+assert.equal(stream.mergeSources([{url:'https://a/x', title:'T'}, {url:'http://www.a/x#frag', title:'T2'}]).length, 1,
+  '协议/www/锚点视为同一 URL')
+
+// 2026-12-14 实测 netGo 返回的一批转载稿：站点后缀不同，整题比对压不住
+const mirrors = stream.mergeSources([
+  {url:'https://a/1', title:'无视特朗普降息呼吁!美联储12:0全票通过加息25个基点,明年还要加2-3次_大风号_凤凰网'},
+  {url:'https://b/2', title:'美联储,加息25个基点!美股剧震_新浪财经_新浪网'},
+  {url:'https://c/3', title:'无视特朗普降息呼吁!美联储12:0全票通过加息25个基点,明年还要加2-3次_腾讯新闻'},
+  {url:'https://d/4', title:'美联储加息25个基点 点阵图释放更“鹰”信号 美股震荡_腾讯新闻'},
+  {url:'https://e/5', title:'美联储加息25个基点 点阵图释放更“鹰”信号 美股震荡_广州日报大洋网'},
+  {url:'https://f/6', title:'美联储如期加息25基点,通胀压力难消,市场紧盯明年利率走向'},
+  {url:'https://g/7', title:'美联储如期加息25基点,通胀压力难消,市场紧盯明年利率走向|日本央行|货币政策|新西兰'},
+  {url:'https://h/8', title:'美联储如期加息25基点,通胀压力难消,市场紧盯明年利率走向_新浪财经_新浪网'},
+])
+assert.equal(mirrors.length, 4, '8 条转载镜像压成 4 条独立稿件')
+assert.deepEqual([...mirrors].map(r => r.url), ['https://a/1', 'https://b/2', 'https://d/4', 'https://f/6'])
+
 // ---------- app.js 网页模式：外部检索 + 载荷 ----------
 const {fields, get: byId} = panel()
 const getElementById = byId
@@ -96,7 +131,15 @@ getElementById('limit').value = '30000'
 getElementById('question').value = '中文 & test'
 getElementById('online').checked = true
 await submit()
-assert.match(fields.status.textContent, /API Key/)
+const realChat = context.chat
+let lastExternal = null
+context.chat = async (aiType, maxToken, query, chatInfo, external) => { lastExternal = external }
+await submit()
+assert.match(fields.status.textContent, /校方 netGo/, '无密钥时退回校方检索并说明其缺陷')
+assert.equal(getElementById('native').checked, true, '退回时打开 netGo')
+assert.deepEqual([...(lastExternal || [])], [], '退回时没有外部来源')
+context.chat = realChat
+getElementById('native').checked = false
 fields.key.value = 'test-key'
 for (const engine of ['Brave','Exa','Tavily']) {
   fields.engine.value = engine
@@ -135,6 +178,28 @@ assert.deepEqual(payload.messages, [{role:'user',content:'第一问'},{role:'ass
 const cited = fields.thread.appended.at(-1)
 assert.equal(cited.appended.find(el => el.className === 'net-src').appended.length, 1, 'netGo 来源渲染成链接')
 assert.equal(cited.appended.find(el => el.className === 'net-src').appended[0].href, 'https://a.example/1')
+assert.match(cited.appended.find(el => el.className === 'net-src').appended[0].textContent, /\[校方\]/)
+
+// 外部检索 + 校方 netGo：同一篇稿件只留先到的外部条目
+context.fetch = async (url, options={}) => {
+  request = {url, options}
+  if (String(url).includes('tavily'))
+    return {ok:true, json: async () => ({results:[{url:'https://a.example/1', title:'来源', content:'外部正文片段'}]})}
+  return new Response('data: {"choices":[{"delta":{"content":"合并"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\ndata:{"other":'
+    + JSON.stringify(JSON.stringify({netResults:{links:[{num:1, title:'来源', link:'https://a.example/1'}]}})) + '}\n\n')
+}
+getElementById('online').checked = true
+getElementById('key').value = 'k'
+getElementById('engine').value = 'Tavily'
+getElementById('native').checked = true
+getElementById('model').value = 'deepseek-chat'
+getElementById('question').value = '并集问题'
+await submit()
+const merged = fields.thread.appended.at(-1).appended.find(el => el.className === 'net-src')
+assert.equal(merged.appended.length, 1, '同稿镜像合并成一条')
+assert.match(merged.appended[0].textContent, /^\[外部\] 1\. 来源/)
+assert.ok(fields.draft.value.includes('外部正文片段'), '外部正文进入请求副本')
+assert.equal(JSON.parse(request.options.body).netGo, true)
 
 async function round({context, get}, {model, question, think, native, token}) {
   context.fetch = async (url, options={}) => {
@@ -189,7 +254,7 @@ assert.match(getElementById('cred').textContent, /凭证已失效，请重新登
 const card = context.renderTurn('题目')
 card.reasoning('一段思考')
 card.content('正文')
-card.sources([{num:1, title:'标题', link:'https://a.example'}])
+card.sources([{url:'https://a.example', title:'标题', from:'外部'}])
 card.usage({promptTokens:1, completionTokens:2, totalTokens:3})
 assert.equal(card.text(), '正文')
 const article = fields.thread.appended.at(-1)
@@ -198,6 +263,13 @@ assert.equal(find('think').hidden, false)
 assert.match(find('think').appended[0].textContent, /思维链 · 4 字符/)
 assert.equal(find('net-src').appended[0].href, 'https://a.example')
 assert.match(find('usage').textContent, /total 3/)
+assert.match(find('net-src').appended[0].textContent, /^\[外部\] 1\. 标题/)
+
+const anon = context.renderTurn('无标题来源')
+anon.sources([{url:'https://docs.example.io/pdf/guide.pdf', from:'外部'}, {url:'https://a.example', title:'标题', note:'片段', from:'校方'}])
+const anonSrc = fields.thread.appended.at(-1).appended.find(el => el.className === 'net-src')
+assert.match(anonSrc.appended[0].textContent, /\[外部\] 1\. docs\.example\.io/, '缺标题时退回域名而不是整条 URL')
+assert.match(anonSrc.appended[1].title, /仅给约 100 字摘要/, '校方来源标注只有摘要')
 
 // ---------- app.js 扩展模式：自动取凭证 ----------
 const side = panel()

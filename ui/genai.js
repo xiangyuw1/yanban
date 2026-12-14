@@ -61,3 +61,32 @@ function parseOther(raw) {
     links: (other?.netResults?.links || []).filter(l => /^https?:\/\//i.test(l.link || '')),
   }
 }
+
+// 来源合并：不同域名转载同一篇稿件时（实测 netGo 一批里出现同稿 4 个镜像）只保留一条，
+// 并把招标采购类公告降到最后——它们与问题几乎无关，但会占掉 20 个槽位。
+const NOISY_TITLE = /询价|采购|中标|结果公告|招标|竞争性磋商/
+// 转载镜像的标题只差站点后缀（「…加息25个基点_新浪财经_新浪网」vs「…_腾讯新闻」），
+// 所以整题比对压不住；去掉后缀段再取前 16 字作键，短标题不参与去重。
+function titleKey(title) {
+  const base = String(title || '').toLowerCase().split(/[_|｜—–-]/)[0].replace(/[\s\p{P}\p{S}]+/gu, '')
+  return base.length >= 16 ? base.slice(0, 16) : base.length >= 8 ? base : ''
+}
+
+function sourceKey(row) {
+  const url = String(row.url || '').toLowerCase()
+    .replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/$/, '')
+  return [url, titleKey(row.title)]
+}
+
+function mergeSources(rows) {
+  const urls = new Set(), titles = new Set(), kept = []
+  for (const row of rows) {
+    if (!/^https?:\/\//i.test(row.url || '')) continue
+    const [url, title] = sourceKey(row)
+    if (urls.has(url) || (title && titles.has(title))) continue
+    urls.add(url)
+    if (title) titles.add(title)
+    kept.push(row)
+  }
+  return kept.filter(r => !NOISY_TITLE.test(r.title || '')).concat(kept.filter(r => NOISY_TITLE.test(r.title || '')))
+}
