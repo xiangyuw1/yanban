@@ -12,7 +12,7 @@ const panel = () => {
   const fields = {}
   return {fields, get: id => fields[id] ??= stub()}
 }
-const PANEL = ['token.js','genai.js','search.js','history.js','app.js'].map(f => readFileSync('ui/' + f,'utf8')).join('\n')
+const PANEL = ['token.js','genai.js','search.js','history.js','app.js'].map(f => readFileSync('js/' + f,'utf8')).join('\n')
 const jwt = (exp, username) => 'eyJhbGciOiJIUzI1NiJ9.' +
   Buffer.from(JSON.stringify({exp, username})).toString('base64url') + '.sIg_xxxx'
 const modelRecords = [
@@ -23,7 +23,7 @@ const modelRecords = [
 const modelJson = async () => ({success:true, result:{records:modelRecords}})
 
 // ---------- token.js：凭证只认官方域名 ----------
-const helpers = runInNewContext(readFileSync('ui/token.js','utf8') +
+const helpers = runInNewContext(readFileSync('js/token.js','utf8') +
   ';({tokenFromUrl, tokenFromStorage, jwtExpiry, jwtAccount})', {URL, atob: s => Buffer.from(s,'base64').toString('binary')})
 const signed = jwt(1_800_000_000, 'demo-user')
 assert.equal(helpers.tokenFromUrl('https://genai.shanghaitech.edu.cn/?token=' + signed), signed)
@@ -42,7 +42,7 @@ assert.equal(helpers.jwtExpiry('garbage'), null)
 
 // ---------- genai.js：流式协议 ----------
 const parsed = []
-const stream = runInNewContext(readFileSync('ui/genai.js','utf8') +
+const stream = runInNewContext(readFileSync('js/genai.js','utf8') +
   ';({streamReply, parseOther, mergeSources})', {TextDecoderStream, setTimeout, Promise})
 const frames = [
   'data: {"stage":"searching"}',
@@ -125,7 +125,7 @@ function webBag(init = {}) {
 }
 
 // ---------- search.js：检索协议 ----------
-const searchApi = runInNewContext(readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/search.js','utf8') +
+const searchApi = runInNewContext(readFileSync('js/genai.js','utf8') + '\n' + readFileSync('js/search.js','utf8') +
   ';({parseSearchRequest, startsSearch, materialsBlock, runWebSearch, SEARCH_PROMPT, SearchCall})',
   {TextDecoderStream, setTimeout, Promise, URL})
 assert.equal(searchApi.startsSearch('<search>{"queries":["x"]}</search>'), true)
@@ -170,8 +170,8 @@ const context = {
       : {results: results.map(r => ({...r, content: String(url).includes('exa') ? undefined : r.content, description: undefined}))}}
   },
 }
-runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), context)
-runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), context)
+runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), context)
+runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), context)
 runInNewContext(PANEL, context)
 const submit = () => fields.compose.onsubmit({preventDefault(){}})
 const sse = body => new Response(body)
@@ -437,8 +437,8 @@ const ext = {
   fetch: async (url, options={}) => {request = {url, options}; return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')},
 }
 side.get('engine').value = 'Tavily'
-runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), ext)
-runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), ext)
+runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), ext)
+runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), ext)
 runInNewContext(PANEL, ext)
 await new Promise(resolve => setImmediate(resolve))
 const sent = () => messages.filter(m => m.type !== 'credential:set').map(m => m.type)
@@ -532,9 +532,9 @@ sw.chrome = {
     onMessage:{addListener: fn => sw.events.message = fn}},
   commands:{onCommand:{addListener: fn => sw.events.command = fn}},
 }
-sw.importScripts = file => runInNewContext(readFileSync('ui/' + file,'utf8'), sw)
+sw.importScripts = file => runInNewContext(readFileSync(file,'utf8'), sw)
 const storageRead = {}
-runInNewContext(readFileSync('ui/background.js','utf8'), sw)
+runInNewContext(readFileSync('background.js','utf8'), sw)
 const ask = payload => new Promise(resolve => sw.events.message(typeof payload === 'string' ? {type:payload} : payload, {id:'ext'}, resolve))
 const commit = (tabId, url) => sw.events.committed({tabId, frameId:0, url})
 const future = jwt(Math.floor(Date.now()/1000) + 7200, 'demo-user')
@@ -632,8 +632,8 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
     AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
     Option: class {constructor(t,v){this.text=t;this.value=v}},
     fetch: async () => {throw new Error('不应发起请求')}}
-  runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), env)
-  runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), env)
   runInNewContext(PANEL, env)
   await new Promise(r => setImmediate(r))
   assert.equal(bag.local.genaiCredential, undefined, '加载即清掉磁盘上的旧令牌副本')
@@ -660,10 +660,10 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
       return {ok:true, json: async () => ({success:true, message:'ok'})}
     },
   }
-  runInNewContext(readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/search.js','utf8') + '\n' + readFileSync('ui/history.js','utf8') +
+  runInNewContext(readFileSync('js/genai.js','utf8') + '\n' + readFileSync('js/search.js','utf8') + '\n' + readFileSync('js/history.js','utf8') +
     ';({splitThink, historySources})', {AbortSignal, setTimeout, URL, fetch: ctx.fetch})
   const {HISTORY, newGroupId, sessionTitle, historyTurns} = runInNewContext(
-    readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/search.js','utf8') + '\n' + readFileSync('ui/history.js','utf8') +
+    readFileSync('js/genai.js','utf8') + '\n' + readFileSync('js/search.js','utf8') + '\n' + readFileSync('js/history.js','utf8') +
     ';({HISTORY, newGroupId, sessionTitle, historyTurns, request})', {AbortSignal, setTimeout, URL, fetch: ctx.fetch})
   assert.match(newGroupId(), /^\d{19}$/, '雪花样式的 19 位会话 id')
   assert.equal(sessionTitle(rows[0]), '真实问题一', '剥掉注入的检索前言')
@@ -680,11 +680,11 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
   await HISTORY.remove('tk', ['g1'])
   assert.equal(calls.at(-1).method, 'POST')
   assert.deepEqual(JSON.parse(calls.at(-1).body), {chatGroupIds:['g1']})
-  const rejected = runInNewContext(readFileSync('ui/history.js','utf8') + ';HISTORY',
+  const rejected = runInNewContext(readFileSync('js/history.js','utf8') + ';HISTORY',
     {request: async () => ({json: async () => ({success:false, message:'Token失效'})}), AbortSignal, setTimeout, URL})
   await assert.rejects(rejected.read('tk', 'g1'), /Token失效/)
 
-  const split = runInNewContext(readFileSync('ui/history.js','utf8') + ';splitThink', {})
+  const split = runInNewContext(readFileSync('js/history.js','utf8') + ';splitThink', {})
   assert.equal(JSON.stringify(split('<tink>想A\n</tink>\n\n答A')), JSON.stringify({think:'想A', answer:'答A'}), '平台实测用的是 <tink> 标签')
   assert.equal(JSON.stringify(split('<think>只有推理\n</think>')), JSON.stringify({think:'', answer:'只有推理'}), '只有推理段时当作正文显示，不留空白')
   assert.equal(JSON.stringify(split('就是正文')), JSON.stringify({think:'', answer:'就是正文'}))
@@ -749,8 +749,8 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
       return new Response('data: {"choices":[{"delta":{"content":"续"}}]}\ndata: {"choices":[{"delta":{"content":"上"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')
     },
   }
-  runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), env)
-  runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), env)
   runInNewContext(PANEL, env)
   p.get('access').value = 'fixture'
   p.get('limit').value = '30000'

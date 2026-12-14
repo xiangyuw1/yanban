@@ -1,0 +1,31 @@
+# 发布产物和开发工具
+/dist/
+/yanban.zip
+node_modules/
+coverage/
+*.log
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 本机环境、密钥和浏览器配置
+.agents/
+.codex/
+.aws/
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+secrets*.json
+tokens*.json
+/chrome-profile/
+/_metadata/

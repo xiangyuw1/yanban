@@ -1,4 +1,4 @@
-importScripts('token.js')
+importScripts('js/token.js')
 
 const CREDENTIAL = 'genaiCredential'
 const FLOWS = 'genaiLoginFlows'
