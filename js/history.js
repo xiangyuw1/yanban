@@ -84,13 +84,15 @@ function historyTurns(rows) {
   const turns = []
   for (let i = 0; i < ordered.length; i++) {
     const row = ordered[i]
+    const images = Array.isArray(row.imageUrls) ? row.imageUrls : String(row.imageUrl || '').split(',')
+    const message = userMessage(row.question, images.map(url => String(url).trim()).filter(Boolean))
     const parts = splitThink(row.answer)
     if (SEARCH_MARK.test(String(row.answer || ''))) {
       const call = parseSearchRequest(row.answer)
       const next = ordered[i + 1]
       const finalAnswer = next && MATERIALS_MARK.test(String(next.question || '')) ? splitThink(next.answer) : null
       if (finalAnswer) {
-        if (row.question) messages.push({role: 'user', content: row.question})
+        if (row.question) messages.push(message)
         if (finalAnswer.answer) messages.push({role: 'assistant', content: finalAnswer.answer})
         turns.push({
           group: row.chatGroupId, aiType: (next && next.aiType) || row.aiType, time: row.createTime,
@@ -105,11 +107,11 @@ function historyTurns(rows) {
         group: row.chatGroupId, aiType: row.aiType, time: row.createTime, question: row.question || '',
         answer: '', think: '', search: call ? call.queries : [], sources: [], usage: null,
       })
-      if (row.question) messages.push({role: 'user', content: row.question})
+      if (row.question) messages.push(message)
       continue
     }
     if (MATERIALS_MARK.test(String(row.question || ''))) continue   // 孤立的资料行（前一行缺失）直接跳过
-    if (row.question) messages.push({role: 'user', content: row.question})
+    if (row.question) messages.push(message)
     if (parts.answer) messages.push({role: 'assistant', content: parts.answer})
     turns.push({
       group: row.chatGroupId, aiType: row.aiType, time: row.createTime,
@@ -119,4 +121,8 @@ function historyTurns(rows) {
     })
   }
   return {turns, messages}
+}
+function userMessage(text, urls) {
+  return {role:'user',content:urls?.length ? [{type:'text',text},
+    ...urls.map(url => ({type:'image_url',image_url:{url,detail:'high'}}))] : text}
 }

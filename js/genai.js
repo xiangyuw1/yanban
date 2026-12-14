@@ -2,7 +2,7 @@ const base = 'https://genai.shanghaitech.edu.cn/htk/'
 async function request(path,token,options) {
   const response = await fetch(base + path,{
     ...options, credentials:'omit', redirect:'error', cache:'no-store',
-    headers:{'X-Access-Token':token,...(options.body ? {'Content-Type':'application/json'} : {})}
+    headers:{'X-Access-Token':token,...(typeof options.body === 'string' ? {'Content-Type':'application/json'} : {})}
   })
   if (!response.ok) throw Error('GenAI 请求失败 HTTP '+response.status+'，请检查接口权限与参数。')
   return response

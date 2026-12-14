@@ -12,7 +12,7 @@ const panel = () => {
   const fields = {}
   return {fields, get: id => fields[id] ??= stub()}
 }
-const PANEL = ['token.js','genai.js','search.js','history.js','app.js'].map(f => readFileSync('js/' + f,'utf8')).join('\n')
+const PANEL = ['token.js','genai.js','search.js','history.js','attachments.js','app.js'].map(f => readFileSync('js/' + f,'utf8')).join('\n')
 const jwt = (exp, username) => 'eyJhbGciOiJIUzI1NiJ9.' +
   Buffer.from(JSON.stringify({exp, username})).toString('base64url') + '.sIg_xxxx'
 const modelRecords = [
@@ -885,3 +885,46 @@ assert.equal(mathHtml.match(/class="katex-display"/g)?.length, 2)
 assert.doesNotMatch(mathReply('￥5，$5 到 $10，\\$x\\$，$未结束'), /class="katex"/)
 assert.match(mathReply('$\\invalidcommand{<img>}$'), /&lt;img&gt;/)
 assert.doesNotMatch(mathReply('`$x$`\n\n```\n\\[a+b\\]\n```'), /class="katex"/)
+
+// 附件只在发送时上传，文档复用 ID，图片通过历史消息传递。
+{
+  const uploads = []
+  Object.assign(context, {FormData, URLSearchParams, createImageBitmap: async () => ({width:42,height:32,close(){}})})
+  context.fetch = async (url, options) => {
+    if (url.includes('getDictItems')) return Response.json({result:[{value:'https://files.example'}]})
+    if (url.includes('/upload')) {
+      uploads.push({url,options})
+      return Response.json({success:true,result:{url:'photo.png',fileId:'doc'+uploads.length}})
+    }
+    return router(() => ANSWER_TURN)(url,options)
+  }
+  fields.reset.onclick()
+  fields.access.value = 'fixture'
+  fields.online.checked = false
+  fields.question.value = ''
+  fields.picker.files = [new File(['print(1)'],'demo.py'),new File(['pdf'],'paper.pdf')]
+  fields.picker.onchange()
+  let blocked = false
+  fields.compose.onpaste({clipboardData:{files:[new File(['png'],'photo.png')]},preventDefault(){blocked=true}})
+  assert.ok(blocked)
+  assert.equal(uploads.length,0)
+  calls = []
+  await submit()
+  assert.equal(uploads.length,3,fields.status.textContent)
+  assert.match(uploads[0].url,/chat\/upload\/chat\/file\?chatGroupId=.*&aiType=/)
+  assert.equal(uploads[0].options.headers['Content-Type'],undefined)
+  assert.equal(uploads[0].options.body.get('file').name,'demo.py.txt')
+  assert.equal(await uploads[0].options.body.get('file').text(),'print(1)')
+  const payload = () => JSON.parse(chatCalls(calls).at(-1).options.body)
+  assert.deepEqual(payload().fileIds,['doc1','doc2'])
+  const photo = 'https://files.example/sys/common/static/photo.png'
+  assert.deepEqual(payload().imageUrls,[photo])
+  assert.equal(payload().width,42)
+  fields.question.value = '继续'
+  await submit()
+  assert.equal(uploads.length,3)
+  assert.equal(payload().messages.find(m=>m.role==='user').content[1].image_url.url,photo)
+  assert.deepEqual(payload().fileIds,['doc1','doc2'])
+  fields.reset.onclick()
+  assert.equal(fields.attachments.appended.length,0)
+}

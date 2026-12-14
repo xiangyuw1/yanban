@@ -54,8 +54,9 @@
 <div class="dock">
 <h1><i>✳</i>今天想研究什么？</h1>
 <form id="compose">
-<textarea id="question" rows="2" required maxlength="5000" placeholder="输入你的问题…" aria-label="问题"></textarea>
-<footer><label><input type="checkbox" id="online" checked title="由模型决定是否检索，而不是每轮都塞资料"> 外部检索（模型自主）</label>
+<div id="attachments" aria-live="polite"></div><input type="file" multiple hidden id="picker">
+<textarea id="question" rows="2" maxlength="5000" placeholder="输入问题，或粘贴文件…" aria-label="问题"></textarea>
+<footer><button type="button" id="attach" title="添加图片、PDF、文档或源码（发送时上传至校方）">＋ 附件</button><label><input type="checkbox" id="online" checked title="由模型决定是否检索，而不是每轮都塞资料"> 外部检索（模型自主）</label>
 <label><input type="checkbox" id="native" title="校方检索同一问题两次结果零重叠（实测 Jaccard 0.00），且只给约 100 字摘要，建议只作补充"> 校方检索</label>
 <label><input type="checkbox" id="think"> 深度思考</label>
 <label>检索留痕 <select id="materials" aria-label="检索结果在后续轮次的留痕方式" title="不留：下一轮不带任何检索痕迹；薄记录：只留查询词与来源编号/标题/URL；全文：把资料原文也留在上下文（每轮多花数千 token）"><option value="">不留</option><option value="stub" selected>薄记录</option><option value="full">全文</option></select></label>
@@ -75,4 +76,5 @@
 <script src="js/genai.js"></script>
 <script src="js/search.js"></script>
 <script src="js/history.js"></script>
+<script src="js/attachments.js"></script>
 <script src="js/app.js"></script></html>

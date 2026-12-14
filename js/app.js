@@ -202,9 +202,11 @@ async function search(engine, key, query) {
     .map(r=>({title:r.title || r.url,url:r.url,text:(r.content || r.description || r.text || '').slice(0,1200)}))
 }
 
+const attachments = attachmentPicker()
 $('compose').onsubmit = async event => {
   event.preventDefault()
-  const query = $('question').value.trim()
+  if ($('build').disabled) return
+  const query = $('question').value.trim() || (attachments.pending() ? '请分析所附文件。' : '')
   const style = STYLE_PRESETS[$('depth').value] ?? $('depth').value
   $('result').hidden = true
   if (!query) return say('请输入问题。')
@@ -285,7 +287,7 @@ let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
+  for (const id of ['build','attach','picker','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
     $(id).disabled = active
   $("sessionList").inert = active
   if (!active) syncThink()
@@ -322,6 +324,7 @@ function syncThink() {
 $('model').onchange = syncThink
 $('reset').onclick = () => {
   historyMessages.length = 0
+  attachments.clear()
   groupId = newGroupId()
   $('thread').replaceChildren()
   $('result').hidden = true
@@ -473,17 +476,21 @@ async function chat(aiType, question, style) {
   const key = $('key').value.trim()
   const agentic = $('online').checked && !!key
   if (agentic) rememberKey()
+  let files = {}
   const payloadFor = (extra, finalText, withPrompt) => {
     const payload = {chatInfo: finalText, messages: [...historyMessages, ...extra], type:'3', stream:true,
       aiType, aiSecType:'1', promptTokens:0, chatGroupId: groupId,
       rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken: config.maxTokens}
+    if (withPrompt) Object.assign(payload, files)
+    else if (files.fileIds) payload.fileIds = files.fileIds
     if (info.think && $('think').checked) payload.thinking = true
     if ($('native').checked) payload.netGo = true
     const system = systemText(agentic && withPrompt, style)
     if (system) payload.messages = [{role:'system', content: system}, ...payload.messages]
     return payload
   }
-  const turn = renderTurn(question)
+  const names = attachments.names()
+  const turn = renderTurn(names ? question + ' 📎 ' + names : question)
   const ask = async (extra, finalText, withPrompt) => {
     const response = await request('chat/start/chat', readToken(), {
       method:'POST', body:JSON.stringify(payloadFor(extra, finalText, withPrompt)), signal: controller.signal,
@@ -496,6 +503,11 @@ async function chat(aiType, question, style) {
   let round = null, materials = null, usedRows = 0, searchedRows = []
   const trace = $('materials').value
   try {
+    if (names) {
+      files = await attachments.upload(readToken(), groupId, aiType, controller.signal)
+      say('等待 GenAI 回复…')
+    }
+    const message = userMessage(chatInfo, files.imageUrls)
     let reason
     try {
       reason = await ask([], chatInfo, true)
@@ -514,18 +526,19 @@ async function chat(aiType, question, style) {
       controller = new AbortController()
       say('正在带资料重新生成…')
       // 第二轮不再给检索协议，避免反复检索
-      reason = await ask([{role:'user', content: chatInfo},
+      reason = await ask([message,
         {role:'assistant', content:'<search>' + JSON.stringify({queries: round.queries}) + '</search>'}], materials, false)
     }
     if (!turn.text()) throw Error('模型未返回正文。')
     // 历史默认只留「问题 + 回答」；留痕方式由「检索留痕」下拉决定（不留 / 薄记录 / 全文）
-    historyMessages.push({role:'user', content: chatInfo})
+    historyMessages.push(message)
     if (round && trace) {
       const tag = '<search>' + JSON.stringify({ queries: round.queries }) + '</search>'
       historyMessages.push({role:'assistant', content: tag},
         {role:'user', content: trace === 'full' ? materials : materialsStub(searchedRows, round.queries)})
     }
     historyMessages.push({role:'assistant', content: turn.text()})
+    attachments.commit()
     $('question').value = ''
     if (reason === 'length') say('已达到长度限制。')
     else if (round) say(`已按模型要求检索 ${usedRows} 条资料并作答（留痕：${TRACE_MODES[trace] || trace}）。`)
@@ -639,6 +652,7 @@ async function openSession(chatGroupId) {
     const rows = await HISTORY.read(readToken(), chatGroupId)
     const restored = historyTurns(rows)
     if (!restored.turns.length) return say('这个会话没有可恢复的消息。')
+    attachments.clear()
     groupId = chatGroupId
     historyMessages.length = 0
     for (const message of restored.messages) historyMessages.push(message)

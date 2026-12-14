@@ -168,3 +168,8 @@ article > strong { scroll-margin-top:20px }
   #turnNav button:is(:hover,:focus-visible,[aria-current])::before { width:18px }
   #turnPreview { right:34px }
 }
+
+#attachments { display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto }
+#attachments button { display:flex; align-items:center; gap:6px; max-width:100%; padding:5px 9px; background:#e1f2ea; color:var(--green); font-size:13px }
+#attachments span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#attachments img { width:32px; height:32px; object-fit:cover; border-radius:5px }
