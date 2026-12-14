@@ -13,6 +13,10 @@ const context = {
   }
 }
 runInNewContext(readFileSync('ui/app.js','utf8'),context)
+getElementById('access').value='fixture'
+getElementById('limit').value='30000'
+const realChat=context.chat
+context.chat=async()=>{}
 const submit=()=>fields.compose.onsubmit({preventDefault(){}})
 getElementById('question').value='中文 & test'
 getElementById('online').checked=true
@@ -33,3 +37,23 @@ assert.match(fields.status.textContent,/401/)
 fields.online.checked=false
 await submit()
 assert.equal(fields.draft.value,fields.question.value)
+context.chat=realChat
+Object.assign(context,{TextDecoderStream,AbortController})
+runInNewContext(readFileSync('ui/genai.js','utf8'),context)
+context.document.createElement=()=>({textContent:'',append(text){if(typeof text==='string')this.textContent+=text}})
+getElementById('model').value='deepseek-chat'
+context.fetch=async(url,options)=>{
+  assert.equal(url,'https://genai.shanghaitech.edu.cn/htk/chat/start/chat')
+  assert.equal(options.headers['X-Access-Token'],'fixture')
+  request=JSON.parse(options.body)
+  const bytes=new TextEncoder().encode('data: {"choices":[{"delta":{"content":"中"}}]}\r\ndata: {"choices":[{"delta":{"content":"文"},"finish_reason":"stop"}]}')
+  return new Response(new ReadableStream({start(c){for(const b of bytes)c.enqueue(Uint8Array.of(b));c.close()}}))
+}
+await submit()
+assert.equal(request.messages.length,0)
+fields.question.value='继续'
+await submit()
+assert.equal(request.chatInfo,'继续')
+assert.equal(request.messages[1].content,'中文')
+assert.equal(request.rootAiType,'xinference')
+await assert.rejects(context.streamReply(new Response('data: {}'),()=>{}),/中断/)

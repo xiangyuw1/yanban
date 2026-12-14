@@ -32,7 +32,12 @@ $('compose').onsubmit = async event => {
   const depth = $('depth').value
   $('result').hidden = true
   if (!query) return say('请输入问题。')
-  $('build').disabled = true
+  const token = $('access').value.trim()
+  const model = $('model').value
+  const limit = Number($('limit').value)
+  if (!token) return say('请先填写校方授权的 API 访问令牌。')
+  if (!Number.isInteger(limit) || limit < 1 || limit > 30000) return say('maxToken 应为 1 至 30000 的整数。')
+  busy(true)
   $('sources').replaceChildren()
   say('')
   try {
@@ -59,10 +64,10 @@ $('compose').onsubmit = async event => {
     }
     $('draft').value = [context,depth,query].filter(Boolean).join('\n\n')
     $('result').hidden = false
-    say('')
+    await chat(token, model, limit, query, $('draft').value)
   } catch(error) {
-    say(error instanceof TypeError ? '无法连接搜索服务。请检查校园网和跨域限制，或使用扩展版。' : error.message)
-  } finally { $('build').disabled = false }
+    say(error.name === 'AbortError' ? '已停止，本轮未加入上下文。' : error instanceof TypeError ? '连接失败，请检查校园网、跨域限制和凭证格式。' : error.message)
+  } finally { busy(false) }
 }
 
 $('copy').onclick = async () => {
@@ -90,4 +95,75 @@ $('fill').onclick = async () => {
     })
     say(response.result ? '已填入，请核对后在官网发送。' : '无法确定唯一空白输入框，请复制后粘贴。')
   } catch { say('请先打开并登录 GenAI 聊天页，或复制后粘贴。') }
+}
+
+const historyMessages = []
+const roots = new Map()
+let controller
+function busy(active) {
+  for (const id of ['build','model','limit','access','refresh','reset','question','online','depth','engine','key'])
+    $(id).disabled = active
+}
+$('refresh').onclick = async () => {
+  const token = $('access').value.trim()
+  if (!token) return say('请先填写 API 访问令牌。')
+  busy(true)
+  say('正在加载模型…')
+  try {
+    const res = await request('ai/aiModel/list?pageNo=1&pageSize=999&showStatusList=2,3&_t='+Date.now(),token,{signal:AbortSignal.timeout(20000)})
+    const data = await res.json()
+    const models = data.result?.records?.filter(m=>m.aiType)
+    if (!data.success || !models?.length) throw Error('未能读取模型，请检查接口权限。')
+    $('model').replaceChildren()
+    roots.clear()
+    for (const m of models) {
+      roots.set(m.aiType,m.rootAiType)
+      $('model').add(new Option(m.simpleName || m.aiName || m.aiType,m.aiType))
+    }
+    say('模型列表已更新。')
+  } catch { say('模型加载失败，请检查凭证、网络和跨域权限。') }
+  finally { busy(false) }
+}
+$('reset').onclick = () => {
+  historyMessages.length = 0
+  $('thread').replaceChildren()
+  $('result').hidden = true
+  $('draft').value = $('question').value = ''
+  $('sources').replaceChildren()
+  say('')
+}
+$('access').onchange = () => { if (historyMessages.length) $('reset').click() }
+$('stop').onclick = () => controller?.abort()
+
+async function chat(token, aiType, maxToken, query, chatInfo) {
+  controller = new AbortController()
+  $('stop').hidden = false
+  say('等待 GenAI 回复…')
+  const rootAiType = roots.get(aiType) || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference')
+  const payload = {chatInfo,messages:historyMessages,type:'3',stream:true,aiType,aiSecType:'1',promptTokens:0,rootAiType,maxToken}
+  const turn = document.createElement('article')
+  const title = document.createElement('strong')
+  title.textContent = query
+  const reply = document.createElement('div')
+  turn.append(title,reply)
+  $('thread').append(turn)
+  try {
+    const response = await request('chat/start/chat',token,{
+      method:'POST',body:JSON.stringify(payload),signal:controller.signal
+    })
+    say('正在生成…')
+    const reason = await streamReply(response,text=>{
+      reply.append(text)
+    })
+    if (!reply.textContent) throw Error('模型未返回正文。')
+    historyMessages.push({role:'user',content:chatInfo},{role:'assistant',content:reply.textContent})
+    $('question').value = ''
+    say(reason === 'length' ? '已达到长度限制。' : '')
+  } catch(error) {
+    turn.append('（本轮未加入上下文）')
+    throw error
+  } finally {
+    controller = null
+    $('stop').hidden = true
+  }
 }
