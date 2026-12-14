@@ -928,3 +928,64 @@ assert.doesNotMatch(mathReply('`$x$`\n\n```\n\\[a+b\\]\n```'), /class="katex"/)
   fields.reset.onclick()
   assert.equal(fields.attachments.appended.length,0)
 }
+
+// ---------- 打开面板自动加载模型列表 ----------
+function panelWithCredential(credential, extra = []) {
+  const p = panel()
+  const bag = webBag()
+  let modelsCalls = 0
+  let listener
+  const env = {
+    ...bag.env,
+    document:{getElementById: p.get, createElement: () => stub()}, location:{protocol:'chrome-extension:', href:'chrome-extension://abcdef/index.html'},
+    AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
+    Option: class {constructor(t,v){this.text=t;this.value=v}},
+    chrome:{
+      runtime:{getURL: path => 'chrome-extension://abcdef/' + path, sendMessage: async message => {
+        if (message.type === 'credential:get') return credential ? {ok:true, credential} : {ok:false, error:'本机暂无有效凭证。'}
+        return {ok:true}
+      }},
+      storage:{onChanged:{addListener: fn => listener = fn}, session:{remove: async () => {}}},
+      tabs:{query: async () => [], create: async () => ({id:1}), update: async () => {}, remove: async () => {}, onRemoved:{addListener(){}}},
+      windows:{update: async () => {}},
+    },
+    fetch: async (url, options={}) => {
+      const u = String(url)
+      if (u.includes('aiModel/list')) { modelsCalls++; return {ok:true, json: modelJson} }
+      if (u.includes('base-config/detail')) return {ok:true, json: async () => ({success:true, result:{maxTokens:8192, messageRound:30}})}
+      return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')
+    },
+  }
+  runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), env)
+  runInNewContext(PANEL, env)
+  return { p, env, listener, calls: () => modelsCalls }
+}
+const valid = {token: jwt(Math.floor(Date.now()/1000) + 3600, 'demo-user'), account:'demo-user', exp: Date.now()+3600e3}
+const warmed = panelWithCredential(valid)
+await new Promise(r => setTimeout(r, 40))
+assert.equal(warmed.calls(), 1, '已登录时打开面板就自动拉模型列表')
+assert.deepEqual(warmed.p.get('model').options.map(o => o.value), ['deepseek-chat','qwen-instruct'])
+assert.match(warmed.p.get('status').textContent, /模型列表已更新，2 个模型/)
+warmed.p.get('access').value = 'fixture'
+warmed.p.get('question').value = '自动加载后可直接问'
+warmed.p.get('online').checked = false
+await warmed.p.get('compose').onsubmit({preventDefault(){}})
+assert.match(warmed.p.get('status').textContent, /^$/)
+
+const woken = panelWithCredential(valid)
+await new Promise(r => setTimeout(r, 40))
+woken.listener({genaiCredential:{newValue: valid}}, 'session')
+woken.listener({genaiCredential:{newValue: valid}}, 'session')
+await new Promise(r => setTimeout(r, 40))
+assert.equal(woken.calls(), 1, '凭证事件重复触发也不重复加载')
+await woken.p.get('refresh').onclick()
+assert.equal(woken.calls(), 2, '「加载模型」仍然强制刷新')
+
+const cold = panelWithCredential(null)
+await new Promise(r => setTimeout(r, 40))
+assert.equal(cold.calls(), 0, '未登录时不发无谓请求')
+assert.equal(cold.p.get('status').textContent, '', '未登录也不抢着报错，交给 #cred 说明')
+cold.p.get('access').value = 'fixture'
+await cold.p.get('refresh').onclick()
+assert.equal(cold.calls(), 1, '手工点「加载模型」照旧')

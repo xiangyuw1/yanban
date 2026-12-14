@@ -113,6 +113,7 @@ function showCredential(credential) {
   const left = Math.round((credential.exp - Date.now()) / 3.6e6 * 10) / 10
   setCred('已连接 ' + (credential.account || jwtAccount(credential.token) || '校内账号') + '，凭证剩余约 ' + (credential.exp ? left + ' 小时' : '未知时长')
     + '。')
+  loadModels()          // 已登录就顺手把模型列表拉上，不用手点「加载模型」
 }
 
 $('login').onclick = async () => {
@@ -292,8 +293,9 @@ function busy(active) {
   $("sessionList").inert = active
   if (!active) syncThink()
 }
-$('refresh').onclick = async () => {
+async function loadModels(force) {
   if (!readToken()) return say('请先登录，或填写 API 访问令牌。')
+  if (!force && models.size) return false          // 自动加载只跑一次，手动刷新用 force
   busy(true)
   say('正在加载模型…')
   try {
@@ -315,9 +317,11 @@ $('refresh').onclick = async () => {
     try { await loadConfig(readToken()) } catch {}
     say('模型列表已更新，'+records.length+' 个模型、'+[...models.values()].filter(m=>m.think).length+' 个可开深度思考。'+
       `（长度参数 ${config.maxTokens}、平台保留 ${config.messageRound || '不限'} 轮，均取自站点配置）`)
-  } catch { say('模型加载失败，请检查凭证、网络和跨域权限。') }
+    return true
+  } catch { say('模型加载失败，请检查凭证、网络和跨域权限。') ; return false }
   finally { busy(false) }
 }
+$('refresh').onclick = () => loadModels(true)
 function syncThink() {
   const info = models.get($('model').value)
   if (!info) return
