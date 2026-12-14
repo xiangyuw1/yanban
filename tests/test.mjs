@@ -126,7 +126,7 @@ function webBag(init = {}) {
 
 // ---------- search.js：检索协议 ----------
 const searchApi = runInNewContext(readFileSync('js/genai.js','utf8') + '\n' + readFileSync('js/search.js','utf8') +
-  ';({parseSearchRequest, startsSearch, materialsBlock, runWebSearch, SEARCH_PROMPT, SearchCall})',
+  ';({parseSearchRequest, startsSearch, materialsBlock, runWebSearch, SEARCH_PROMPT, STYLE_PRESETS, systemText, SearchCall})',
   {TextDecoderStream, setTimeout, Promise, URL})
 assert.equal(searchApi.startsSearch('<search>{"queries":["x"]}</search>'), true)
 assert.equal(searchApi.startsSearch('```json\n<search>'), true, '允许包在代码块里')
@@ -142,6 +142,11 @@ assert.equal(searchApi.parseSearchRequest('没有标签'), null)
 assert.match(searchApi.materialsBlock([{url:'https://a', title:'标题', text:'正文'}], '原问题'), /\[1\] 标题\nhttps:\/\/a\n正文[\s\S]*原问题$/)
 assert.match(searchApi.materialsBlock([], '原问题'), /没有返回可用资料[\s\S]*原问题/)
 assert.match(searchApi.SEARCH_PROMPT, /<search>/)
+assert.equal(searchApi.STYLE_PRESETS[''], '')
+assert.equal(searchApi.systemText(false, ''), '', '不检索也不选措辞时不下发 system')
+assert.equal(searchApi.systemText(false, searchApi.STYLE_PRESETS.deep), searchApi.STYLE_PRESETS.deep)
+assert.ok(searchApi.systemText(true, searchApi.STYLE_PRESETS.brief).startsWith('你可以调用 web_search'))
+for (const [key, text] of Object.entries(searchApi.STYLE_PRESETS)) assert.ok(!text || text.length > 6, key)
 const searched = await searchApi.runWebSearch('Tavily', 'k', ['甲方','乙方'], async (engine, key, q) =>
   q === '甲方' ? [{url:'https://a/1', title:'甲方一', text:'正文甲'}, {url:'https://a/2', title:'甲方二'}]
              : [{url:'https://a/1', title:'甲方一（转载）', text:'正文甲'}])
@@ -218,6 +223,25 @@ getElementById('remember').checked = true
 getElementById('key').value = 'test-key'
 await getElementById('key').onchange()
 assert.match(getElementById('keynote').textContent, /未保存|需要安装/, '非插件环境不保存密钥')
+
+// 措辞下拉：进 system，不进用户消息，也不留在历史里
+getElementById('depth').value = 'deep'
+getElementById('question').value = '带措辞的问题'
+calls = []
+context.fetch = router(() => ANSWER_TURN)
+await submit()
+const styled = JSON.parse(chatCalls(calls).at(-1).options.body)
+assert.match(styled.messages[0].content, /仔细核对假设/, '措辞写进 system')
+assert.equal(styled.chatInfo, '带措辞的问题', '措辞不再拼进用户消息')
+assert.match(fields.draft.value, /（措辞）/, '请求副本里仍看得见措辞')
+getElementById('question').value = '下一轮'
+calls = []
+context.fetch = router(() => ANSWER_TURN)
+await submit()
+const nextRound = JSON.parse(chatCalls(calls).at(-1).options.body)
+assert.ok(!JSON.stringify(nextRound.messages.filter(m => m.role !== 'system')).includes('仔细核对假设'), '措辞不在历史正文里重复堆积')
+assert.match(nextRound.messages[0].content, /仔细核对假设/, '但 system 每轮重新下发，风格持续生效')
+getElementById('depth').value = ''
 
 // 模型自主决定检索：第一次请求下发协议，第二次带资料重问
 for (const engine of ['Brave','Exa','Tavily']) {

@@ -205,7 +205,7 @@ async function search(engine, key, query) {
 $('compose').onsubmit = async event => {
   event.preventDefault()
   const query = $('question').value.trim()
-  const depth = $('depth').value
+  const style = STYLE_PRESETS[$('depth').value] ?? $('depth').value
   $('result').hidden = true
   if (!query) return say('请输入问题。')
   const token = readToken()
@@ -229,9 +229,9 @@ $('compose').onsubmit = async event => {
       say(notice)
     }
     rememberKey()
-    $('draft').value = [depth,query].filter(Boolean).join('\n\n')
+    $('draft').value = [query, style && `（措辞）${style}`].filter(Boolean).join('\n\n')
     $('result').hidden = false
-    await chat(model, limit, query, $('draft').value)
+    await chat(model, limit, query, query, style)
     if (notice) say(notice)
   } catch(error) {
     const message = error.name === 'AbortError' ? '已停止，本轮未加入上下文。'
@@ -452,7 +452,7 @@ function streamHandlers(turn) {
   return handlers
 }
 
-async function chat(aiType, maxToken, question, chatInfo) {
+async function chat(aiType, maxToken, question, chatInfo, style) {
   controller = new AbortController()
   $('stop').hidden = false
   say('等待 GenAI 回复…')
@@ -466,7 +466,8 @@ async function chat(aiType, maxToken, question, chatInfo) {
       rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken}
     if (info.think && $('think').checked) payload.thinking = true
     if ($('native').checked) payload.netGo = true
-    if (agentic && withPrompt) payload.messages = [{role:'system', content: SEARCH_PROMPT}, ...payload.messages]
+    const system = systemText(agentic && withPrompt, style)
+    if (system) payload.messages = [{role:'system', content: system}, ...payload.messages]
     return payload
   }
   const turn = renderTurn(question)

@@ -10,6 +10,17 @@ const SEARCH_PROMPT = [
   '以下情况应当检索：时效性问题、需要出处或引用、站内/校内信息、你不确定的事实。',
 ].join('\n')
 
+// 「措辞」下拉的三条预设：以前拼进用户消息（会永久留在历史里），现在进 system 消息，
+// 既不再污染上下文，也能在整个会话里持续生效（改下拉即对下一轮生效）。
+const STYLE_PRESETS = {
+  '': '',
+  brief: '请直接给出简明答案，不要铺陈背景。',
+  deep: '请仔细核对假设、证据和反例，说明结论依据与不确定性。',
+}
+function systemText(withSearch, style) {
+  return [withSearch ? SEARCH_PROMPT : '', style].filter(Boolean).join('\n\n')
+}
+
 const SEARCH_START = /^\s*(?:```[a-zA-Z]*\s*)?<search[\s>]/i
 
 class SearchCall extends Error {

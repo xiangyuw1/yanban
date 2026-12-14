@@ -15,7 +15,7 @@
 <a href="https://genai.shanghaitech.edu.cn/" target="_blank" rel="noreferrer">登录校内 GenAI ↗</a><section><button type="button" id="login">用校内账号登录</button><button type="button" id="grab">读取已登录页</button><button type="button" id="forget">清除凭证</button><button type="button" id="wipe">清除本机数据</button><button type="button" id="pop">↗ 独立页面</button></section>
 <section><input type="password" id="access" aria-label="访问令牌" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
 <p id="cred">未连接。点「用校内账号登录」会打开官方登录页，凭证从跳转地址回填；学号密码只进入官方页面，本扩展不经手。已经在官网登录过可点「读取已登录页」。</p>
-<section><label>maxToken <input id="limit" type="number" min="1" max="30000" value="30000"></label><select id="depth" aria-label="思考偏好（提示词）"><option value="">默认措辞</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
+<section><label>maxToken <input id="limit" type="number" min="1" max="30000" value="30000"></label><select id="depth" aria-label="回答措辞（写入 system 提示词）" title="只改措辞，不改变后端参数；真正的思考开关是「深度思考」"><option value="">默认措辞</option><option value="brief">简洁</option><option value="deep">深入分析</option></select>
 </section>
 <details id="settings"><summary>检索设置</summary>
 <section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
