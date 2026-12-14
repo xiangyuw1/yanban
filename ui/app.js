@@ -2,50 +2,15 @@ const $ = id => document.getElementById(id)
 const extension = location.protocol === 'chrome-extension:'
 const say = message => $('status').textContent = message
 const setCred = message => $('cred').textContent = message
-const send = message => extension ? chrome.runtime.sendMessage(message) : Promise.resolve({ok:false,error:'自动登录仅侧栏版可用。'})
+const send = message => extension ? chrome.runtime.sendMessage(message) : Promise.resolve({ok:false,error:'需要安装浏览器插件后才能自动取凭证，请先粘贴访问令牌。'})
 let held = null
 let models = new Map()
 const readToken = () => held || $('access').value.trim()
 const isImageModel = m => /image|dall|flux/i.test((m.aiType || '') + ' ' + (m.aiName || ''))
 
-// 服务器托管版没有 chrome.storage，改成 sessionStorage（默认）+ 可选 localStorage（落盘，需用户勾选确认）。
-const LOGIN_URL = 'https://genai.shanghaitech.edu.cn/htk/user/login'
-const persistOn = () => !!document.getElementById('persist')?.checked
-const store = {
-  async get(key) {
-    try {
-      const raw = sessionStorage.getItem(key) ?? (persistOn() ? localStorage.getItem(key) : null)
-      return raw ? JSON.parse(raw) : null
-    } catch { return null }
-  },
-  async set(key, value) {
-    try {
-      sessionStorage.setItem(key, JSON.stringify(value))
-      if (persistOn()) localStorage.setItem(key, JSON.stringify(value))
-      else localStorage.removeItem(key)
-      return true
-    } catch { return false }
-  },
-  async del(key) {
-    try { sessionStorage.removeItem(key); localStorage.removeItem(key) } catch {}
-    return true
-  },
-}
-const saveCredential = credential => extension
-  ? send({type:'credential:set', credential})
-  : store.set('genaiCredential', credential)
-const dropCredential = () => extension ? send({type:'credential:clear'}) : store.del('genaiCredential')
-async function putKey(engine, key, remember) {
-  const all = (await store.get('genaiSearchKeys')) || {}
-  if (remember && key) all[engine] = key
-  else delete all[engine]
-  await store.set('genaiSearchKeys', all)
-  return !!all[engine]
-}
-async function getKey(engine) {
-  const all = (await store.get('genaiSearchKeys')) || {}
-  return all[engine] || null
-}
+// 凭证与检索密钥统一交给后台存 chrome.storage.session：面板与独立标签页共用，且不落磁盘。
+const saveCredential = credential => send({type:'credential:set', credential})
+const dropCredential = () => send({type:'credential:clear'})
 
 const markdown = markdownit({html:false, breaks:true}).disable('image')
 markdown.validateLink = url => /^https?:\/\//i.test(url)
@@ -63,27 +28,22 @@ $('question').onkeydown = event => {
 }
 $('question').onfocus = () => { $('options').open = false }
 
-$('fill').hidden = !extension
-$('pop').hidden = !extension
-$('persistWrap').hidden = $('bridgeWrap').hidden = extension
+$('fill').hidden = $('pop').hidden = !extension
+$('login').hidden = $('grab').hidden = $('forget').hidden = $('wipe').hidden = !extension
 $('online').onchange = () => { if ($('online').checked) $('settings').open = true }
 
 function keyNote(engine, remembered) {
-  $('keynote').textContent = !remembered ? `${engine} 密钥未保存，只留在本页输入框。`
-    : extension ? `已记住 ${engine} 密钥到本次浏览器会话（chrome.storage.session，关闭浏览器即失效）。`
-      : persisted() ? `已记住 ${engine} 密钥到本机 localStorage（落盘，共享电脑请清除）。`
-        : `已记住 ${engine} 密钥到本标签页会话（sessionStorage，关闭标签页即失效）。`
+  $('keynote').textContent = remembered
+    ? `已记住 ${engine} 密钥到本次浏览器会话（chrome.storage.session，关闭浏览器即失效）。`
+    : `${engine} 密钥未保存，只留在本页输入框。`
 }
-const persisted = () => !extension && persistOn()
 async function rememberKey() {
   const engine = $('engine').value, key = $('key').value.trim()
-  const remembered = extension
-    ? (await send({type:'search-key:set', engine, key, remember: $('remember').checked})).remembered
-    : await putKey(engine, key, $('remember').checked)
-  keyNote(engine, remembered)
+  const result = await send({type:'search-key:set', engine, key, remember: $('remember').checked})
+  keyNote(engine, result.remembered)
 }
 async function restoreKey(engine) {
-  return extension ? (await send({type:'search-key:get', engine})).key ?? null : await getKey(engine)
+  return (await send({type:'search-key:get', engine})).key ?? null
 }
 $('engine').onchange = async () => {
   $('key').value = ''
@@ -93,8 +53,7 @@ $('engine').onchange = async () => {
 }
 $('key').onchange = () => rememberKey()
 $('forgetKey').onclick = async () => {
-  if (extension) await send({type:'search-key:clear'})
-  else await store.del('genaiSearchKeys')
+  await send({type:'search-key:clear'})
   $('key').value = ''
   keyNote($('engine').value, false)
 }
@@ -111,47 +70,14 @@ function showCredential(credential) {
   saveCredential({token: credential.token, account: credential.account || jwtAccount(credential.token), exp: credential.exp || jwtExpiry(credential.token)})
   const left = Math.round((credential.exp - Date.now()) / 3.6e6 * 10) / 10
   setCred('已连接 ' + (credential.account || jwtAccount(credential.token) || '校内账号') + '，凭证剩余约 ' + (credential.exp ? left + ' 小时' : '未知时长')
-    + (persisted() ? '（已写入本机浏览器）' : '') + '。')
-}
-
-const BRIDGE_TOKEN = 'yanban-bridge-v1'
-const bridgeAllowed = () => [...new Set(($('bridge').value.trim() ? $('bridge').value.trim().split(/[\s,]+/) : [])
-  .concat(['https://genai.shanghaitech.edu.cn', location.origin]))]
-function receiveBridge(event) {
-  if (event.data?.type !== 'genai-bridge' || event.data.token !== BRIDGE_TOKEN || !event.data.credential?.token) return
-  if (!bridgeAllowed().includes(event.origin)) return say('收到未授权来源的凭证，已丢弃：' + event.origin)
-  showCredential(event.data.credential)
-  say('已通过桥接取回官网凭证。')
-}
-addEventListener('message', receiveBridge)
-
-async function readDeepLink() {
-  const url = new URL(location.href)
-  if (!url.searchParams.has('token')) return false
-  const token = tokenFromStorage(url.searchParams.get('token'))
-  url.searchParams.delete('token')
-  history.replaceState(null, '', url.pathname + url.search + url.hash)
-  if (!token) return say('地址栏里的 token 无法识别，请重新粘贴。')
-  showCredential({token, exp: jwtExpiry(token), account: jwtAccount(token)})
-  return true
+    + '。')
 }
 
 $('login').onclick = async () => {
-  if (extension) {
-    const result = await send({type:'credential:login'})
-    return say(result.ok ? '已打开官方登录页，完成登录后凭证自动回填并关闭该页。' : result.error)
-  }
-  try {
-    window.open(LOGIN_URL, 'genai-login')
-    say('已打开官方登录页。装好桥接脚本（userscript/genai-bridge.user.js）后会自动回填；'
-      + '没装的话，登录后把地址栏 ?token= 后面那段贴回这里。')
-  } catch { say('弹窗被拦截，请允许本站弹窗，或手动打开官网登录后粘贴 token。') }
+  const result = await send({type:'credential:login'})
+  say(result.ok ? '已打开官方登录页，完成登录后凭证自动回填并关闭该页。' : result.error)
 }
 $('grab').onclick = async () => {
-  if (!extension) {
-    window.open('https://genai.shanghaitech.edu.cn/', 'genai-site')
-    return say('网页版读不到跨域标签页：已打开官网，请装桥接脚本，或登录后把地址栏 ?token= 后面那段贴进来。')
-  }
   const result = await send({type:'credential:read-tab'})
   if (!result.ok) return say(result.error)
   showCredential(result.credential)
@@ -163,31 +89,23 @@ $('pop').onclick = async () => {
   say(result.ok ? '已聚焦或新建独立标签页，侧栏那份仍在（快捷键 Alt + Shift + G）。' : result.error)
 }
 $('wipe').onclick = async () => {
-  await Promise.all([dropCredential(), store.del('genaiSearchKeys')])
+  await Promise.all([dropCredential(), send({type:'search-key:clear'})])
+  scrubDisk()
   held = null
   $('key').value = ''
   $('access').value = ''
   setCred('本机数据已清除。')
-  say('凭证与检索密钥已从浏览器存储移除。')
+  say('凭证与检索密钥已清除。')
 }
 $('access').oninput = () => { held = null }
-async function dropLocal() {
-  for (const key of ['genaiCredential', 'genaiSearchKeys', 'genaiNativeChecked', 'genaiThinkChecked']) {
+
+// 早期网页版实验可能把令牌/密钥写进过磁盘，一次性扫掉（本插件版从不写 localStorage）。
+function scrubDisk() {
+  for (const key of ['genaiCredential', 'genaiSearchKeys', 'yanban.credential', 'yanban.search.keys', 'yanban.native', 'yanban.think']) {
     try { localStorage.removeItem(key) } catch {}
   }
 }
-const persistToggle = () => {
-  if ($('persist').checked && !confirm('把凭证与检索密钥写入本机 localStorage？\n\n关闭浏览器后依然保留。共用电脑、不受信任的浏览器请勿勾选。')) {
-    $('persist').checked = false
-  }
-  dropLocal().then(() => {
-    if (held) saveCredential({token: held, exp: jwtExpiry(held), account: jwtAccount(held)})
-    const key = $('key').value.trim()
-    if (key) putKey($('engine').value, key, $('remember').checked)
-    keyNote($('engine').value, !!key && $('remember').checked)
-  })
-}
-if (!extension) $('persist').onchange = persistToggle
+scrubDisk()
 
 if (extension) {
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -196,8 +114,7 @@ if (extension) {
 }
 restore()
 async function restore() {
-  if (await readDeepLink()) return
-  const credential = extension ? (await send({type:'credential:get'})).credential : await store.get('genaiCredential')
+  const credential = (await send({type:'credential:get'})).credential
   if (credential) showCredential(credential)
   const stored = await restoreKey($('engine').value)
   if (stored) {
@@ -314,7 +231,7 @@ $('fill').onclick = async () => {
 const historyMessages = []
 let controller
 function busy(active) {
-  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey'])
+  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe'])
     $(id).disabled = active
   if (!active) syncThink()
 }

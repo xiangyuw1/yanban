@@ -12,15 +12,13 @@
 <h2>GenAI 连接</h2>
 <a href="https://genai.shanghaitech.edu.cn/" target="_blank" rel="noreferrer">登录校内 GenAI ↗</a><section><button type="button" id="login">用校内账号登录</button><button type="button" id="grab">读取已登录页</button><button type="button" id="forget">清除凭证</button><button type="button" id="wipe">清除本机数据</button><button type="button" id="pop">↗ 独立页面</button></section>
 <section><input type="password" id="access" aria-label="访问令牌" autocomplete="off" placeholder="或粘贴 X-Access-Token（仅本页）"><button id="refresh">加载模型</button></section>
-<p id="cred">未连接。学号密码只进入官方页面：插件版从登录跳转地址回填，网页版需装 <code>userscript/genai-bridge.user.js</code> 桥接脚本，或登录后把 <code>?token=</code> 后面那段贴进来。</p>
-<section><label id="bridgeWrap">允许接收凭证的来源 <input id="bridge" type="text" spellcheck="false" autocomplete="off" placeholder="https://你的域名（多个用空格分开）" aria-label="桥接白名单"></label></section>
+<p id="cred">未连接。点「用校内账号登录」会打开官方登录页，凭证从跳转地址回填；学号密码只进入官方页面，本扩展不经手。已经在官网登录过可点「读取已登录页」。</p>
 <section><label>maxToken <input id="limit" type="number" min="1" max="30000" value="30000"></label><select id="depth" aria-label="思考偏好（提示词）"><option value="">默认措辞</option><option value="请直接给出简明答案。">简洁</option><option value="请仔细核对假设、证据和反例，说明结论依据与不确定性。">深入分析</option></select>
 </section>
 <details id="settings"><summary>检索设置</summary>
 <section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
 <input id="key" type="password" autocomplete="off" placeholder="API Key" aria-label="搜索密钥"><button type="button" id="forgetKey">清除密钥</button></section>
-<p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 记住密钥（插件版存本次浏览器会话；网页版存本标签页 sessionStorage）</label></p>
-<p><label id="persistWrap"><input type="checkbox" id="persist"> 同时写入本机 localStorage —— 关浏览器后仍在，共享电脑请勿勾选</label></p>
+<p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 记住密钥到本次浏览器会话（内存，关浏览器即失效）</label></p>
 <p id="keynote">密钥只留在本页输入框。</p></details>
 <article hidden id="result">
 <h2>本轮请求副本</h2><div id="sources"></div>
@@ -47,4 +45,4 @@
 </div>
 </main>
 <script src="markdown-it.min.js"></script>
-<script src="bridge.js"></script><script src="token.js"></script><script src="genai.js"></script><script src="app.js"></script></html>
+<script src="token.js"></script><script src="genai.js"></script><script src="app.js"></script></html>
