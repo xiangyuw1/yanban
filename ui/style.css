@@ -99,3 +99,37 @@ a, summary { color:var(--green) }
 #sessionList :is(.session-pin,.session-rename,.session-del) { font-size:12px; color:var(--muted) }
 #sessionList .session-del:hover { color:#964821; background:#f7ece7 }
 #find { flex:1; min-width:130px }
+.reply .katex-display { overflow-x:auto; overflow-y:hidden; padding:.25em 0 }
+
+/* 右侧提问导航 */
+#turnNav {
+  position:fixed; right:6px; top:46%; transform:translateY(-50%);
+  max-height:60dvh; overflow-y:auto; scrollbar-width:none; overscroll-behavior:contain;
+}
+#turnNav:empty { display:none }
+#turnNav button {
+  display:flex; align-items:center; justify-content:flex-end;
+  width:36px; height:24px; padding:0 6px; border:0; background:transparent;
+}
+#turnNav button::before {
+  content:""; width:12px; height:3px; border-radius:2px; background:#b7c7c0;
+}
+#turnNav button:is(:hover,:focus-visible,[aria-current])::before {
+  width:23px; background:var(--green);
+}
+#turnNav button:focus-visible { outline:2px solid var(--green); outline-offset:-2px }
+#turnPreview {
+  position:fixed; right:48px; width:max-content; max-width:min(340px,78vw);
+  padding:9px 13px; border:1px solid var(--line); border-radius:12px;
+  background:white; box-shadow:0 4px 20px #192f291a; font-size:14px;
+  white-space:pre-wrap; overflow-wrap:anywhere; pointer-events:none;
+  max-height:30dvh; overflow:hidden;
+}
+article > strong { scroll-margin-top:20px }
+@media (max-width:860px) {
+  #thread { margin-right:max(0px,calc(32px - 3.5vw)) }
+  #turnNav { right:0 }
+  #turnNav button { width:30px }
+  #turnNav button:is(:hover,:focus-visible,[aria-current])::before { width:18px }
+  #turnPreview { right:34px }
+}

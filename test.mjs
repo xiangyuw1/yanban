@@ -170,6 +170,7 @@ const context = {
       : {results: results.map(r => ({...r, content: String(url).includes('exa') ? undefined : r.content, description: undefined}))}}
   },
 }
+runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), context)
 runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), context)
 runInNewContext(PANEL, context)
 const submit = () => fields.compose.onsubmit({preventDefault(){}})
@@ -436,6 +437,7 @@ const ext = {
   fetch: async (url, options={}) => {request = {url, options}; return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')},
 }
 side.get('engine').value = 'Tavily'
+runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), ext)
 runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), ext)
 runInNewContext(PANEL, ext)
 await new Promise(resolve => setImmediate(resolve))
@@ -630,6 +632,7 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
     AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
     Option: class {constructor(t,v){this.text=t;this.value=v}},
     fetch: async () => {throw new Error('不应发起请求')}}
+  runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), env)
   runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), env)
   runInNewContext(PANEL, env)
   await new Promise(r => setImmediate(r))
@@ -746,6 +749,7 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
       return new Response('data: {"choices":[{"delta":{"content":"续"}}]}\ndata: {"choices":[{"delta":{"content":"上"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')
     },
   }
+  runInNewContext(readFileSync('ui/katex/katex.min.js','utf8'), env)
   runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), env)
   runInNewContext(PANEL, env)
   p.get('access').value = 'fixture'
@@ -793,3 +797,17 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
     return chat && chat.body
   }
 }
+
+// 公式可跨流式片段，不解析代码或金额。
+function mathReply(...chunks) {
+  const card = context.renderTurn('公式')
+  chunks.forEach(chunk => card.content(chunk))
+  card.finish()
+  return fields.thread.appended.at(-1).appended.find(el => el.className === 'reply').innerHTML
+}
+const mathHtml = mathReply('行内 $x_1', '^2$ 和 \\(\\alpha\\)\n\n$$a+b$$\n\n\\[\n\\frac{1}{2}\n\\', ']')
+assert.equal(mathHtml.match(/class="katex"/g)?.length, 4)
+assert.equal(mathHtml.match(/class="katex-display"/g)?.length, 2)
+assert.doesNotMatch(mathReply('￥5，$5 到 $10，\\$x\\$，$未结束'), /class="katex"/)
+assert.match(mathReply('$\\invalidcommand{<img>}$'), /&lt;img&gt;/)
+assert.doesNotMatch(mathReply('`$x$`\n\n```\n\\[a+b\\]\n```'), /class="katex"/)

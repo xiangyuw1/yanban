@@ -14,6 +14,47 @@ const saveCredential = credential => send({type:'credential:set', credential})
 const dropCredential = () => send({type:'credential:clear'})
 
 const markdown = markdownit({html:false, breaks:true}).disable('image')
+
+// 在 Markdown 处理反斜杠和下划线前读完整公式，代码段由原有规则处理。
+const mathEnds = new Map([['$$', '$$'], ['$', '$'], ['\\(', '\\)'], ['\\[', '\\]']])
+markdown.inline.ruler.before('escape', 'math', (state, silent) => {
+  const {src, pos, posMax} = state
+  if (src[pos] !== '$' && src[pos] !== '\\') return false
+  const open = src[pos] === '$' && src[pos + 1] !== '$' ? '$' : src.slice(pos, pos + 2)
+  const close = mathEnds.get(open)
+  if (!close) return false
+  const start = pos + open.length
+  if (open === '$' && /\s/.test(src[start])) return false
+  for (let i = start; i + close.length <= posMax; i++) {
+    if (!src.startsWith(close, i)) {
+      if (src[i] === '\\') i++
+      continue
+    }
+    // 避免把“$5 到 $10”识别成公式。
+    if (open === '$' && (/\s/.test(src[i - 1]) || /\d/.test(src[i + 1]))) return false
+    const content = src.slice(start, i).trim()
+    if (!content || (open === '$' && /^\d+(?:\.\d+)?[，。；]/.test(content))) return false
+    if (!silent) {
+      const token = state.push('math', '', 0)
+      token.content = content
+      token.markup = open
+    }
+    state.pos = i + close.length
+    return true
+  }
+  return false
+})
+markdown.renderer.rules.math = (tokens, index) => {
+  const {content, markup} = tokens[index]
+  try {
+    return katex.renderToString(content, {
+      displayMode: markup === '$$' || markup === '\\[',
+      trust: false, maxSize: 20, maxExpand: 500, strict: 'ignore',
+    })
+  } catch {
+    return markdown.utils.escapeHtml(markup + content + mathEnds.get(markup))
+  }
+}
 markdown.validateLink = url => /^https?:\/\//i.test(url)
 markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   tokens[index].attrSet('target', '_blank')
