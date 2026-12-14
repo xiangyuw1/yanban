@@ -1,0 +1,63 @@
+name: 发布插件
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本标签（如 v1.2.0），留空使用 manifest.json 中的版本'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 确定版本标签
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$INPUT_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -z "$tag" ]]; then
+            tag="v$(node -p "require('./manifest.json').version")"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+(\.[0-9]+){0,3}$ ]]; then
+            echo "::error::版本标签应为 v 加 1 至 4 段数字，如 v1.2 或 v1.2.0"
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag" &&
+             [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::标签 $tag 已指向其他提交"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: 测试并打包
+        run: |
+          node tests/test.mjs
+          ./scripts/package.sh
+          unzip -tq dist/yanban.zip
+
+      - name: 创建 GitHub Release 并上传插件
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/yanban.zip --target "$(git rev-parse HEAD)" --title "$TAG" --generate-notes

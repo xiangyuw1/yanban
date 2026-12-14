@@ -49,3 +49,10 @@ node tests/test.mjs
 ```
 
 脚本每次重新生成 `dist/yanban.zip`，只收录运行所需文件，归档根目录包含 `manifest.json`。新增运行资源时请同步更新 [打包清单](scripts/package.sh)。`dist/` 已被 Git 忽略，请勿直接压缩整个仓库。
+
+## 发布插件
+
+- **自动发布**。推送版本标签，例如 `git tag v1.2 && git push origin v1.2`。标签支持小写 `v` 加 1 至 4 段数字。
+- **手动发布**。在 GitHub 的 Actions → 发布插件 → Run workflow 中选择分支，可填写版本标签。留空时使用 `manifest.json` 的版本，例如 `1.2` 对应 `v1.2`。缺少标签时会在所选提交上创建。
+
+测试和打包通过后，工作流会创建 GitHub Release，自动生成发布说明并上传 `yanban.zip`。请在发布前更新 `manifest.json` 的版本。工作流不会修改插件版本、移动已有标签或覆盖已有 Release。
