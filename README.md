@@ -25,6 +25,7 @@ token 是 HS256 JWT，有效期 24 小时（`exp` = 签发 + 86400），过期�
 - **外部检索是默认路径**：Tavily / Brave / Exa，把带编号的资料（正文片段，非 100 字摘要）写进问题。没填密钥时自动退回校方 `netGo` 并明确提示其缺陷。校方 `netGo` 同一问题连调两次 20 条 URL 零重叠（Jaccard 0.00），见 `docs/联网搜索实测.md`。
 - **检索密钥可持久化**：勾选「记住密钥」后存入 `chrome.storage.session`——只在内存、按引擎分别保存、关闭浏览器即失效、可在「检索设置」里一键清除；不勾选就只留在本页输入框。
 - **来源并集去重**：两路检索同时开启时合并成一个列表，前缀标注 `[外部]` / `[校方]`；同稿转载镜像（只差站点后缀）压成一条，招标采购类公告降到最后，校方条目悬停提示「仅约 100 字摘要」。
+- **历史会话侧栏**：点「🗂 历史」列出**校方服务器上的会话**（`/ai/history/listByContentGroup`，支持关键词过滤、每页 40 条），点开任意一条即恢复其全部轮次并在**同一个 `chatGroupId` 上继续**——官网历史栏里看得到同一会话，插件自己一条对话都不存，所以不写磁盘、换设备也还在。侧栏里可直接重命名 / 置顶 / 删除（都走官方接口）。
 - **多轮上下文 + 用量**：每轮携带此前问答；回答尾部给出 `prompt / completion / total` token 数。图片模型不进聊天下拉。
 
 ## 实测到的接口事实（2026-12-14）
@@ -35,6 +36,7 @@ token 是 HS256 JWT，有效期 24 小时（`exp` = 签发 + 86400），过期�
 | 登录入口 | `/htk/user/login`、`/htk/oauth/callback` 对外站 Origin 返回 403，只允许顶层导航 |
 | SSE 结束顺序 | `finish_reason` → `data: [DONE]` → **再补一帧** `data:{"other":"…"}`（token 用量 + `netResults.links`）→ 服务端关闭连接。收到 `[DONE]` 就返回会丢掉来源，本实现排空后再收尾 |
 | 请求 DTO | `thinking` / `netGo` / `stream` 为布尔，`maxToken` / `promptTokens` 为整数；`reasoning_effort`、`chat_template_kwargs`、`params`、`headers` 等一律被静默丢弃 |
+| 会话历史 | `/htk/ai/history/listByContentGroup?pageNo&pageSize&question`（本账号 3706 组）、`getByChatGroupId?chatGroupId=`、`group/rename`、`group/pin`、`group/delete`、`delete/groupId`；`chatGroupId` 由前端生成（19 位）即可被服务端采纳并归组 |
 | 模型可用性 | 平台列表随账号权限变化（本账号在售 8 个文本模型，7 个可开思考）；`showStatusList=2,3` 会带出已下架仍可调用或无权限的条目 |
 | 检索可复现性 | 同一问题两次 `netGo` 调用：20 条 URL 零重叠（Jaccard 0.00），`library.*` 命中 3 条 vs 0 条；单批结果里可混入互斥叙事。详见 `docs/联网搜索实测.md` |
 
@@ -49,7 +51,9 @@ token 是 HS256 JWT，有效期 24 小时（`exp` = 签发 + 86400），过期�
 | 登录流程跟踪状态 | 同上 | 标签页关闭即清理 |
 | 对话记录 | 当前文档内存 | 刷新 / 关闭即没 |
 
-「清除本机数据」两个袋子一起清，并顺手扫掉早期网页版实验可能写进 `localStorage` 的残留（当前代码从不写磁盘）。
+「清除本机数据」两个袋子一起清，并顺手扫掉早期实验可能写进 `localStorage` 的残留（当前代码从不写磁盘）。对话内容只在服务端和你打开的页面里。
+
+恢复历史时的小坑：平台把部分模型（实测 `chatglm`）的推理段存成 `<tink>…</tink>`，且有时只存这一段没有正文——这种轮次会把推理当正文显示，否则会是一条空白。「＋ 新对话」会换一个新的 `chatGroupId` 并从零开始上下文。
 
 ## 运行
 

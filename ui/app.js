@@ -6,6 +6,7 @@ const send = message => extension ? chrome.runtime.sendMessage(message) : Promis
 let held = null
 let models = new Map()
 const readToken = () => held || $('access').value.trim()
+const newOption = (text, value) => { const el = document.createElement('option'); el.textContent = text; el.value = value; return el }
 const isImageModel = m => /image|dall|flux/i.test((m.aiType || '') + ' ' + (m.aiName || ''))
 
 // 凭证与检索密钥统一交给后台存 chrome.storage.session：面板与独立标签页共用，且不落磁盘。
@@ -229,9 +230,11 @@ $('fill').onclick = async () => {
 }
 
 const historyMessages = []
+let groupId = newGroupId()
+let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe'])
+  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','historyBtn','reload','find','more'])
     $(id).disabled = active
   if (!active) syncThink()
 }
@@ -248,7 +251,7 @@ $('refresh').onclick = async () => {
     $('model').replaceChildren()
     for (const m of records) {
       models.set(m.aiType,{root:m.rootAiType, think:m.enableDeepThink==1, effort:String(m.thinkingFieldValue||'').slice(0,40)})
-      $('model').add(new Option(m.simpleName || m.aiName || m.aiType,m.aiType))
+      $('model').add(newOption(m.simpleName || m.aiName || m.aiType, m.aiType))
     }
     syncThink()
     say('模型列表已更新，'+records.length+' 个模型、'+[...models.values()].filter(m=>m.think).length+' 个可开深度思考。')
@@ -265,6 +268,7 @@ function syncThink() {
 $('model').onchange = syncThink
 $('reset').onclick = () => {
   historyMessages.length = 0
+  groupId = newGroupId()
   $('thread').replaceChildren()
   $('result').hidden = true
   $('draft').value = $('question').value = ''
@@ -343,8 +347,11 @@ function renderTurn(query) {
     },
     usage(usage) {
       if (!usage) return
+      const part = key => usage[key] == null ? null : `${key} ${usage[key]}`
+      const bits = [part('promptTokens'), part('completionTokens'), part('totalTokens')].filter(Boolean)
+      if (!bits.length) return
       meta.hidden = false
-      meta.textContent = 'tokens　prompt '+usage.promptTokens+' · completion '+usage.completionTokens+' · total '+usage.totalTokens
+      meta.textContent = 'tokens　' + bits.join(' · ')
     },
     fail(){ turn.append('（本轮未加入上下文）') },
   }
@@ -357,7 +364,7 @@ async function chat(aiType, maxToken, query, chatInfo, external) {
   say('等待 GenAI 回复…')
   const info = models.get(aiType) || {}
   const payload = {chatInfo,messages:historyMessages,type:'3',stream:true,aiType,aiSecType:'1',promptTokens:0,
-    rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken}
+    chatGroupId: groupId, rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken}
   if (info.think && $('think').checked) payload.thinking = true
   if ($('native').checked) payload.netGo = true
   const turn = renderTurn(query)
@@ -388,4 +395,102 @@ async function chat(aiType, maxToken, query, chatInfo, external) {
     controller = null
     $('stop').hidden = true
   }
+}
+
+// ---------- 历史会话（服务端为准，插件不写磁盘） ----------
+$('historyBtn').onclick = () => {
+  $('drawer').open = !$('drawer').open
+  if ($('drawer').open) return loadSessions(true)
+}
+$('reload').onclick = () => loadSessions(true)
+$('find').onchange = () => { sessionKeyword = $('find').value.trim(); return loadSessions(true) }
+$('more').onclick = () => loadSessions(false)
+let sessionKeyword = ''
+
+async function loadSessions(reset, quiet) {
+  if (!readToken()) return say('先登录或粘贴访问令牌，才能读取历史。')
+  const page = reset ? 1 : sessionPage + 1
+  if (!quiet) say('正在读取历史会话…')
+  try {
+    const found = await HISTORY.list(readToken(), {page, size: 40, keyword: sessionKeyword})
+    sessionPage = page
+    sessionTotal = found.total
+    sessionRows = reset ? found.records : sessionRows.concat(found.records)
+    paintSessions()
+    if (!quiet) say(`共 ${found.total} 个会话，已载入 ${sessionRows.length} 个。`)
+  } catch (error) { say(error.message || String(error)) }
+}
+
+function paintSessions() {
+  const list = $('sessionList')
+  list.replaceChildren()
+  $('more').hidden = sessionRows.length >= sessionTotal
+  for (const row of sessionRows) {
+    const node = document.createElement('li')
+    const title = document.createElement('button')
+    title.className = 'session-open'
+    title.textContent = sessionTitle(row)
+    title.title = (row.createTime || '') + '\n' + row.chatGroupId
+    title.onclick = () => openSession(row.chatGroupId)
+    const pin = document.createElement('button')
+    pin.className = 'session-pin'
+    pin.textContent = '置顶'
+    pin.onclick = () => act(() => HISTORY.pin(readToken(), [row.chatGroupId], true), '已置顶')
+    const rename = document.createElement('button')
+    rename.className = 'session-rename'
+    rename.textContent = '改名'
+    rename.onclick = () => {
+      const title2 = prompt('会话名称', sessionTitle(row))
+      if (title2 === null) return
+      return act(() => HISTORY.rename(readToken(), row.chatGroupId, title2.trim()), '已改名')
+    }
+    const del = document.createElement('button')
+    del.className = 'session-del'
+    del.textContent = '删除'
+    del.onclick = () => {
+      if (!confirm('从校方服务器删除这个会话？不可恢复。')) return
+      return act(() => HISTORY.remove(readToken(), [row.chatGroupId]), '已删除', () => loadSessions(true, true))
+    }
+    node.append(title, pin, rename, del)
+    list.append(node)
+  }
+}
+
+async function act(run, done, then) {
+  say('正在提交…')
+  try {
+    await run()
+    say(done + '。')
+    if (then) return then()
+    loadSessions(true, true)
+  } catch (error) { say(error.message || String(error)) }
+}
+
+async function openSession(chatGroupId) {
+  say('正在载入会话…')
+  try {
+    const rows = await HISTORY.read(readToken(), chatGroupId)
+    const restored = historyTurns(rows)
+    if (!restored.turns.length) return say('这个会话没有可恢复的消息。')
+    groupId = chatGroupId
+    historyMessages.length = 0
+    for (const message of restored.messages) historyMessages.push(message)
+    $('thread').replaceChildren()
+    for (const turn of restored.turns) {
+      const card = renderTurn(turn.question)
+      if (turn.think) card.reasoning(turn.think)
+      card.content(turn.answer)
+      card.sources(turn.sources)
+      card.usage(turn.usage && {promptTokens: turn.usage.promptTokens})
+      card.finish()
+    }
+    const last = [...restored.turns].reverse().find(t => t.aiType)
+    if (last && models.has(last.aiType)) {
+      $('model').value = last.aiType
+      syncThink()
+    }
+    $('drawer').open = false
+    $('result').hidden = true
+    say(`已载入 ${restored.turns.length} 轮，接着问就会继续在这个会话里（${groupId}）。`)
+  } catch (error) { say(error.message || String(error)) }
 }
