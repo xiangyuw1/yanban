@@ -41,9 +41,10 @@
 <h1><i>✳</i>今天想研究什么？</h1>
 <form id="compose">
 <textarea id="question" rows="2" required maxlength="5000" placeholder="输入你的问题…" aria-label="问题"></textarea>
-<footer><label><input type="checkbox" id="online" checked> 外部检索</label>
+<footer><label><input type="checkbox" id="online" checked title="由模型决定是否检索，而不是每轮都塞资料"> 外部检索（模型自主）</label>
 <label><input type="checkbox" id="native" title="校方检索同一问题两次结果零重叠（实测 Jaccard 0.00），且只给约 100 字摘要，建议只作补充"> 校方检索</label>
 <label><input type="checkbox" id="think"> 深度思考</label>
+<label><input type="checkbox" id="keepMaterials" title="默认关闭：检索材料只在当轮生效，不进上下文"> 材料入上下文</label>
 
 <button id="build" aria-label="发送" title="发送 (Enter)">↑</button>
 <button type="button" id="stop" hidden>停止</button>
@@ -52,4 +53,4 @@
 </div>
 </main>
 <script src="markdown-it.min.js"></script>
-<script src="token.js"></script><script src="genai.js"></script><script src="history.js"></script><script src="app.js"></script></html>
+<script src="token.js"></script><script src="genai.js"></script><script src="search.js"></script><script src="history.js"></script><script src="app.js"></script></html>

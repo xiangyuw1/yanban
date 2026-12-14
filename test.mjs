@@ -12,7 +12,7 @@ const panel = () => {
   const fields = {}
   return {fields, get: id => fields[id] ??= stub()}
 }
-const PANEL = ['token.js','genai.js','history.js','app.js'].map(f => readFileSync('ui/' + f,'utf8')).join('\n')
+const PANEL = ['token.js','genai.js','search.js','history.js','app.js'].map(f => readFileSync('ui/' + f,'utf8')).join('\n')
 const jwt = (exp, username) => 'eyJhbGciOiJIUzI1NiJ9.' +
   Buffer.from(JSON.stringify({exp, username})).toString('base64url') + '.sIg_xxxx'
 const modelRecords = [
@@ -124,6 +124,32 @@ function webBag(init = {}) {
   return bag
 }
 
+// ---------- search.js：检索协议 ----------
+const searchApi = runInNewContext(readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/search.js','utf8') +
+  ';({parseSearchRequest, startsSearch, materialsBlock, runWebSearch, SEARCH_PROMPT, SearchCall})',
+  {TextDecoderStream, setTimeout, Promise, URL})
+assert.equal(searchApi.startsSearch('<search>{"queries":["x"]}</search>'), true)
+assert.equal(searchApi.startsSearch('```json\n<search>'), true, '允许包在代码块里')
+assert.equal(searchApi.startsSearch('根据资料，<search>不该触发</search>'), false, '正文中间的标签不算请求')
+assert.equal(searchApi.startsSearch('好'), false)
+assert.equal(searchApi.startsSearch('<sear'), true, '流式前缀也能判定')
+assert.deepEqual([...searchApi.parseSearchRequest('<search>{"queries":["甲方","乙方","甲方"]}</search>').queries], ['甲方','乙方'], '去重')
+assert.deepEqual([...searchApi.parseSearchRequest('```\n<search>{"queries":["甲方"]}</search>\n```').queries], ['甲方'], '代码块包裹也认')
+assert.deepEqual([...searchApi.parseSearchRequest('<search>{"queries":["甲方","乙方","丙方","丁方"]}</search>').queries], ['甲方','乙方','丙方'], '最多三条')
+assert.deepEqual([...searchApi.parseSearchRequest('<search>queries: "甲方", "乙方"</search>').queries], ['甲方','乙方'], 'JSON 不规范时退化到正则')
+assert.equal(searchApi.parseSearchRequest('<search>{"queries":["甲"]}</search>'), null, '单字查询词被过滤')
+assert.equal(searchApi.parseSearchRequest('没有标签'), null)
+assert.match(searchApi.materialsBlock([{url:'https://a', title:'标题', text:'正文'}], '原问题'), /\[1\] 标题\nhttps:\/\/a\n正文[\s\S]*原问题$/)
+assert.match(searchApi.materialsBlock([], '原问题'), /没有返回可用资料[\s\S]*原问题/)
+assert.match(searchApi.SEARCH_PROMPT, /<search>/)
+const searched = await searchApi.runWebSearch('Tavily', 'k', ['甲方','乙方'], async (engine, key, q) =>
+  q === '甲方' ? [{url:'https://a/1', title:'甲方一', text:'正文甲'}, {url:'https://a/2', title:'甲方二'}]
+             : [{url:'https://a/1', title:'甲方一（转载）', text:'正文甲'}])
+assert.equal(searched.length, 2, '两个查询的结果合并去重')
+assert.equal(searched[0].from, '外部')
+const failing = await searchApi.runWebSearch('Tavily', 'k', ['甲方'], async () => { throw new Error('网络错误') })
+assert.equal(failing.length, 0, '单个查询失败不影响整体')
+
 // ---------- app.js 网页模式：外部检索 + 载荷 ----------
 const {fields, get: byId} = panel()
 const getElementById = byId
@@ -147,33 +173,104 @@ const context = {
 runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), context)
 runInNewContext(PANEL, context)
 const submit = () => fields.compose.onsubmit({preventDefault(){}})
+const sse = body => new Response(body)
+const chatCalls = list => list.filter(c => c.url.includes('chat/start/chat'))
+let calls = []
+const providerShape = async url => {
+  const results = [{url:'https://example.org',description:'brave',content:'tavily',text:'exa'},{url:'javascript:bad'}]
+  return {ok:true, json: async () => String(url).includes('brave')
+    ? {web:{results: results.map(({url,description}) => ({url,description}))}}
+    : {results: results.map(r => ({...r, content: String(url).includes('exa') ? undefined : r.content, description: undefined}))}}
+}
+function router(script) {
+  return async (url, options={}) => {
+    const u = String(url)
+    calls.push({url:u, options})
+    if (u.includes('aiModel/list')) return {ok:true, json: modelJson}
+    if (u.includes('chat/start/chat')) return sse(script(chatCalls(calls).length))
+    return providerShape(u)
+  }
+}
+const frame = content => 'data: ' + JSON.stringify({choices:[{delta:{content}, finish_reason:'stop'}]}) + '\n\ndata: [DONE]\n\n'
+const SEARCH_TURN = frame('<search>{"queries":["问题一","问题一"]}</search>')
+const ANSWER_TURN = frame('最终答案')
+
 getElementById('access').value = 'fixture'
 getElementById('limit').value = '30000'
 getElementById('question').value = '中文 & test'
 getElementById('online').checked = true
-await submit()
-const realChat = context.chat
-let lastExternal = null
-context.chat = async (aiType, maxToken, query, chatInfo, external) => { lastExternal = external }
+
+// 没有检索密钥：退回校方 netGo，且不碰外部检索服务
+calls = []
+context.fetch = router(() => ANSWER_TURN)
 await submit()
 assert.match(fields.status.textContent, /校方 netGo/, '无密钥时退回校方检索并说明其缺陷')
 assert.equal(getElementById('native').checked, true, '退回时打开 netGo')
-assert.deepEqual([...(lastExternal || [])], [], '退回时没有外部来源')
-context.chat = realChat
+assert.equal(chatCalls(calls).length, 1)
+assert.equal(JSON.parse(chatCalls(calls)[0].options.body).netGo, true)
+assert.equal(calls.length, 1, '没有密钥就不该调用外部检索服务')
+assert.equal(JSON.parse(chatCalls(calls)[0].options.body).messages.length, 0, '首轮不带历史')
+
 getElementById('native').checked = false
 getElementById('engine').value = 'Tavily'
 getElementById('remember').checked = true
 getElementById('key').value = 'test-key'
 await getElementById('key').onchange()
 assert.match(getElementById('keynote').textContent, /未保存|需要安装/, '非插件环境不保存密钥')
+
+// 模型自主决定检索：第一次请求下发协议，第二次带资料重问
 for (const engine of ['Brave','Exa','Tavily']) {
   fields.engine.value = engine
+  fields.question.value = '中文 & test'
+  calls = []
+  context.fetch = router(n => n === 1 ? SEARCH_TURN : ANSWER_TURN)
   await submit()
-  assert.equal(request.options.credentials, 'omit')
-  assert.ok(!request.url.includes('test-key'))
-  assert.ok(fields.draft.value.includes(engine.toLowerCase()))
-  assert.ok(!fields.draft.value.includes('javascript:'))
+  const chats = chatCalls(calls)
+  assert.equal(chats.length, 2, engine + ' 触发了两次请求 / status=' + fields.status.textContent)
+  const first = JSON.parse(chats[0].options.body)
+  assert.equal(first.messages[0].role, 'system', '首轮下发检索协议')
+  assert.match(first.messages[0].content, /web_search/)
+  assert.equal(first.chatInfo, '中文 & test', '首轮 chatInfo 就是问题本身，没有预注入资料')
+  const provider = calls.find(c => /brave|exa|tavily/.test(c.url))
+  assert.ok(provider, engine + ' 调用了自己的检索服务')
+  assert.equal(provider.options.credentials, 'omit')
+  assert.ok(!provider.url.includes('test-key'), '密钥不进 URL')
+  assert.equal(chatCalls(calls).length, 2)
+  const second = JSON.parse(chats[1].options.body)
+  assert.ok(second.chatInfo.includes('example.org'), '第二轮 chatInfo 是检索材料')
+  assert.ok(!second.chatInfo.includes('javascript:'), '非 http 来源被丢弃')
+  assert.deepEqual([...second.messages].slice(-2).map(m => m.role), ['user','assistant'], '第二轮补上问题与检索请求')
+  assert.equal(second.messages.at(-1).content, '<search>{"queries":["问题一"]}</search>', '重复查询词已去重')
+  assert.ok(!second.messages.some(m => m.role === 'system'), '第二轮不再下发协议，避免反复检索')
+  assert.equal(fields.draft.value.split('\n\n').length > 1, true, '请求副本记录了检索过程')
+  assert.match(fields.status.textContent, /已按模型要求检索 1 条资料并作答/)
 }
+// 检索材料默认不进历史：后续轮次的上下文里不该再有资料
+calls = []
+context.fetch = router(() => ANSWER_TURN)
+getElementById('question').value = '继续追问'
+await submit()
+const follow = JSON.parse(chatCalls(calls).at(-1).options.body)
+assert.ok(!JSON.stringify(follow.messages).includes('example.org'), '检索材料没有留在上下文里')
+assert.equal(follow.messages[0].role, 'system', '后续轮次仍带协议')
+assert.deepEqual([...follow.messages].filter(m => m.role === 'user').length, [...follow.messages].filter(m => m.role === 'assistant').length, '问答成对')
+assert.equal(follow.chatInfo, '继续追问')
+
+// 勾选「材料入上下文」后才保留检索轮
+getElementById('keepMaterials').checked = true
+calls = []
+context.fetch = router(n => n === 1 ? SEARCH_TURN : ANSWER_TURN)
+getElementById('question').value = '带材料的一轮'
+await submit()
+getElementById('question').value = '再问一句'
+calls = []
+context.fetch = router(() => ANSWER_TURN)
+await submit()
+const kept = JSON.parse(chatCalls(calls).at(-1).options.body)
+assert.ok(JSON.stringify(kept.messages).includes('example.org'), '勾选后材料进入上下文')
+assert.ok(JSON.stringify(kept.messages).includes('<search>'), '并保留了检索请求这一轮')
+getElementById('keepMaterials').checked = false
+
 const web = {fields, get: byId, context}
 context.fetch = async (url, options={}) => {request = {url, options}; return {ok:true, json: modelJson}}
 await getElementById('refresh').onclick()
@@ -199,19 +296,25 @@ payload = JSON.parse(request.options.body)
 assert.equal(payload.thinking, undefined, '无思考参数的模型不得发送 thinking')
 assert.equal(payload.netGo, true, '官网联网开关透传 netGo')
 assert.equal(payload.aiType, 'qwen-instruct')
-assert.deepEqual(payload.messages, [{role:'user',content:'第一问'},{role:'assistant',content:'ok 来源'}], '多轮上下文保留')
+assert.deepEqual([...payload.messages].slice(-2).map(m => [m.role, m.content]), [['user','第一问'],['assistant','ok 来源']], '多轮上下文保留')
 const cited = fields.thread.appended.at(-1)
 assert.equal(cited.appended.find(el => el.className === 'net-src').appended.length, 1, 'netGo 来源渲染成链接')
 assert.equal(cited.appended.find(el => el.className === 'net-src').appended[0].href, 'https://a.example/1')
 assert.match(cited.appended.find(el => el.className === 'net-src').appended[0].textContent, /\[校方\]/)
 
-// 外部检索 + 校方 netGo：同一篇稿件只留先到的外部条目
+// 模型触发外部检索 + 校方 netGo：同一篇稿件只留先到的外部条目
+let mergePhase = 0
 context.fetch = async (url, options={}) => {
-  request = {url, options}
-  if (String(url).includes('tavily'))
-    return {ok:true, json: async () => ({results:[{url:'https://a.example/1', title:'来源', content:'外部正文片段'}]})}
-  return new Response('data: {"choices":[{"delta":{"content":"合并"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\ndata:{"other":'
-    + JSON.stringify(JSON.stringify({netResults:{links:[{num:1, title:'来源', link:'https://a.example/1'}]}})) + '}\n\n')
+  const u = String(url)
+  request = {url:u, options}
+  if (u.includes('aiModel/list')) return {ok:true, json: modelJson}
+  if (u.includes('chat/start/chat')) {
+    mergePhase++
+    if (mergePhase === 1) return sse(SEARCH_TURN)
+    return new Response('data: {"choices":[{"delta":{"content":"合并"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\ndata:{"other":'
+      + JSON.stringify(JSON.stringify({netResults:{links:[{num:1, title:'来源', link:'https://a.example/1'}]}})) + '}\n\n')
+  }
+  return {ok:true, json: async () => ({results:[{url:'https://a.example/1', title:'来源', content:'外部正文片段'}]})}
 }
 getElementById('online').checked = true
 getElementById('key').value = 'k'
@@ -304,6 +407,7 @@ let storageListener
 const live = jwt(Math.floor(Date.now()/1000) + 3600, 'demo-user')
 keyStore.Tavily = 'fixture-key'
 const saved = []
+let openedTabs = [], panelUpdated = null, panelFocused = null
 const ext = {
   ...webBag().env,
   document:{getElementById: side.get, createElement: () => stub()}, location:{protocol:'chrome-extension:', href:'chrome-extension://abcdefghijklmnop/'},
@@ -325,6 +429,9 @@ const ext = {
       return {ok:true}
     }},
     storage:{onChanged:{addListener: fn => storageListener = fn}, session:{remove: async () => {}}},
+    tabs:{query: async () => openedTabs, create: async ({url}) => { openedTabs.push({id: 31, url}); return {id:31} },
+      update: async (id, props) => { panelUpdated = [id, props] }},
+    windows:{update: async (id, props) => { panelFocused = [id, props] }},
   },
   fetch: async (url, options={}) => {request = {url, options}; return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')},
 }
@@ -355,6 +462,18 @@ assert.match(side.get('cred').textContent, /凭证已清除/)
 assert.deepEqual(sent(),
   ['credential:get', 'search-key:get', 'credential:login', 'credential:clear', 'credential:clear'],
   '发现过期就清掉存储，再手动清除也不会出错')
+
+// 独立页面按钮：面板自己开标签页，已开着就聚焦（不依赖 service worker 是否已重载）
+ext.chrome.runtime.getURL = path => 'chrome-extension://abcdef/' + path
+await side.get('pop').onclick()
+assert.equal(openedTabs.length, 1, '没有已开标签页时新建')
+assert.equal(openedTabs[0].url, 'chrome-extension://abcdef/index.html')
+openedTabs[0].windowId = 3
+await side.get('pop').onclick()
+assert.equal(openedTabs.length, 1, '已开着就不重复新建')
+assert.equal(JSON.stringify(panelUpdated), '[31,{"active":true}]')
+assert.equal(JSON.stringify(panelFocused), '[3,{"focused":true}]')
+assert.match(side.get('status').textContent, /独立标签页/)
 
 // 检索密钥：仅内存持久化、按引擎分别保存、可清除
 assert.match(side.get('keynote').textContent, /已记住 Tavily 密钥/, '打开侧栏即恢复已存密钥')
@@ -485,19 +604,21 @@ assert.doesNotMatch(html, /<img|href="javascript:/)
 
 
 
-// 整页标签：没有就新建，已有就聚焦，不叠副本
-assert.equal((await ask({type:'ui:open-tab'})).ok, true)
+// 整页标签：快捷键走后台；没有就新建、已有就聚焦，不叠副本
+sw.events.command('open-tab')
+await new Promise(r => setImmediate(r))
 assert.equal(sw.events.created, 'chrome-extension://abcdef/index.html', '后台直接开扩展页面')
 uiTab = true
 delete sw.events.created
-await ask({type:'ui:open-tab'})
+sw.events.command('open-tab')
+await new Promise(r => setImmediate(r))
 assert.equal(sw.events.created, undefined, '已开着的就不新建')
 assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]')
 assert.equal(JSON.stringify(sw.events.focusedWindow), '[2,{"focused":true}]')
-sw.events.command('open-tab')
-assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '快捷键走同一条路径')
 sw.events.command('other')
+await new Promise(r => setImmediate(r))
 assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '无关命令忽略')
+assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依赖后台消息，旧 SW 也不会报未知请求')
 
 // 插件版存储边界：只有 chrome.storage.session，磁盘上不残留
 {
@@ -536,10 +657,10 @@ assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '无关�
       return {ok:true, json: async () => ({success:true, message:'ok'})}
     },
   }
-  runInNewContext(readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/history.js','utf8') +
+  runInNewContext(readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/search.js','utf8') + '\n' + readFileSync('ui/history.js','utf8') +
     ';({splitThink, historySources})', {AbortSignal, setTimeout, URL, fetch: ctx.fetch})
   const {HISTORY, newGroupId, sessionTitle, historyTurns} = runInNewContext(
-    readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/history.js','utf8') +
+    readFileSync('ui/genai.js','utf8') + '\n' + readFileSync('ui/search.js','utf8') + '\n' + readFileSync('ui/history.js','utf8') +
     ';({HISTORY, newGroupId, sessionTitle, historyTurns, request})', {AbortSignal, setTimeout, URL, fetch: ctx.fetch})
   assert.match(newGroupId(), /^\d{19}$/, '雪花样式的 19 位会话 id')
   assert.equal(sessionTitle(rows[0]), '真实问题一', '剥掉注入的检索前言')
@@ -578,6 +699,27 @@ assert.equal(JSON.stringify(sw.events.updated), '[12,{"active":true}]', '无关�
   assert.equal(restored.turns[0].usage.promptTokens, 1916)
   assert.deepEqual([...restored.messages].map(m => m.role), ['user','assistant','user','assistant'])
   assert.equal(JSON.stringify(restored.messages[1]), '{"role":"assistant","content":"答一"}')
+
+  // 服务端会把检索轮也存下来：<search> 行 + 资料行 + 最终答案，还原时要配对折叠
+  const withSearch = historyTurns([
+    {question:'美联储利率区间？', answer:'<search>{"queries":["美联储 12月","FOMC 利率"]}</search>',
+     aiType:'deepseek-pro', createTime:'2026-12-14 23:00:01', promptTokens:227},
+    {question:'web_search 返回以下资料，回答时按编号标注来源\n\n[1] 标题一\nhttps://a.example/1\n正文一\n\n请据此回答原问题：美联储利率区间？',
+     answer:'最终答案', aiType:'deepseek-pro', createTime:'2026-12-14 23:00:09', promptTokens:7170},
+    {question:'压缩成一句话', answer:'一句话', aiType:'deepseek-pro', createTime:'2026-12-14 23:01:00', promptTokens:509},
+  ])
+  assert.equal(withSearch.turns.length, 2, '检索轮与最终回答折叠成一轮')
+  assert.equal(withSearch.turns[0].answer, '最终答案')
+  assert.equal(withSearch.turns[0].question, '美联储利率区间？')
+  assert.deepEqual([...withSearch.turns[0].search], ['美联储 12月','FOMC 利率'])
+  assert.deepEqual([...withSearch.turns[0].sources].map(r => r.url), ['https://a.example/1'], '资料还原成来源列表')
+  assert.deepEqual([...withSearch.messages].map(m => m.role), ['user','assistant','user','assistant'])
+  assert.ok(!JSON.stringify(withSearch.messages).includes('web_search 返回以下资料'), '11k 资料不会被还原进上下文')
+  assert.ok(!JSON.stringify(withSearch.messages).includes('<search>'), '检索请求本身也不进上下文')
+  // 只有 <search> 行、没有后续资料行（用户中途停掉）时，不要留下半截 assistant 消息
+  const dangling = historyTurns([{question:'问', answer:'<search>{"queries":["甲乙"]}</search>', createTime:'2026-12-14 23:02:00'}])
+  assert.deepEqual([...dangling.messages].map(m => m.role), ['user'])
+  assert.deepEqual([...dangling.turns[0].search], ['甲乙'])
 }
 
 // ---------- app.js 集成：列出 → 载入 → 在原会话里继续 ----------

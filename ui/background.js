@@ -65,7 +65,8 @@ chrome.webNavigation.onCommitted.addListener(async details => {
 
 chrome.tabs.onRemoved.addListener(tabId => unwatch(tabId).catch(() => {}))
 
-// 同一个 index.html 既能当侧栏，也能开成整页标签；已开着就聚焦，别叠一堆副本。
+// 快捷键走这里开整页标签；面板上的按钮由 app.js 自己开（不依赖 SW 是否已重载）。
+// 已开着就聚焦，别叠一堆副本。
 async function openTab() {
   const url = chrome.runtime.getURL('index.html')
   const [existing] = await chrome.tabs.query({url})
@@ -98,7 +99,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       .then(credential => respond(credential ? {ok: true, credential} : {ok: false, error: '凭证无效或已过期。'})), true
   if (message.type === 'credential:clear')
     return chrome.storage.session.remove(CREDENTIAL).then(() => respond({ok: true})), true
-  if (message.type === 'ui:open-tab') return openTab().then(tabId => respond({ok: true, tabId}), () => respond({ok: true}))
   if (message.type === 'search-key:set')
     return (async () => {
       const all = (await chrome.storage.session.get(SEARCH_KEYS))[SEARCH_KEYS] || {}

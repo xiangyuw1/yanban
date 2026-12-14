@@ -63,20 +63,60 @@ function historySources(raw) {
     .map(l => ({url: l.link || l.url, title: l.title, from: '校方', note: String(l.snippet || '').slice(0, 140)}))
 }
 
+const SEARCH_MARK = /^\s*(?:```[a-zA-Z]*\s*)?<search>/i
+const MATERIALS_MARK = /^web_search 返回以下资料/
+
+// 平台会把检索轮也存进会话：一行 answer 是 <search>…，紧接着一行 question 是资料块、
+// answer 才是真正回答。还原时把这两行配成一轮，资料不进上下文，只还原成来源列表。
+function parseMaterials(text) {
+  const rows = []
+  for (const block of String(text || '').split(/\n\n/)) {
+    const matched = block.match(/^\[(\d+)\] ([^\n]*)\n(https?:\/\/\S+)\n?([\s\S]*)$/)
+    if (matched) rows.push({num: Number(matched[1]), title: matched[2], url: matched[3], from: '外部', note: matched[4].slice(0, 140)})
+  }
+  return rows
+}
+
 // 服务端返回顺序未文档化，统一按 createTime 升序，并把每轮拆成可续聊的 messages
 function historyTurns(rows) {
   const ordered = [...rows].sort((a, b) => String(a.createTime || '').localeCompare(String(b.createTime || '')))
   const messages = []
-  const turns = ordered.map(row => {
+  const turns = []
+  for (let i = 0; i < ordered.length; i++) {
+    const row = ordered[i]
     const parts = splitThink(row.answer)
+    if (SEARCH_MARK.test(String(row.answer || ''))) {
+      const call = parseSearchRequest(row.answer)
+      const next = ordered[i + 1]
+      const finalAnswer = next && MATERIALS_MARK.test(String(next.question || '')) ? splitThink(next.answer) : null
+      if (finalAnswer) {
+        if (row.question) messages.push({role: 'user', content: row.question})
+        if (finalAnswer.answer) messages.push({role: 'assistant', content: finalAnswer.answer})
+        turns.push({
+          group: row.chatGroupId, aiType: (next && next.aiType) || row.aiType, time: row.createTime,
+          question: row.question || '', answer: finalAnswer.answer, think: finalAnswer.think,
+          search: call ? call.queries : [], sources: parseMaterials(next.question),
+          usage: next && next.promptTokens ? {promptTokens: next.promptTokens} : null,
+        })
+        i++
+        continue
+      }
+      turns.push({
+        group: row.chatGroupId, aiType: row.aiType, time: row.createTime, question: row.question || '',
+        answer: '', think: '', search: call ? call.queries : [], sources: [], usage: null,
+      })
+      if (row.question) messages.push({role: 'user', content: row.question})
+      continue
+    }
+    if (MATERIALS_MARK.test(String(row.question || ''))) continue   // 孤立的资料行（前一行缺失）直接跳过
     if (row.question) messages.push({role: 'user', content: row.question})
     if (parts.answer) messages.push({role: 'assistant', content: parts.answer})
-    return {
+    turns.push({
       group: row.chatGroupId, aiType: row.aiType, time: row.createTime,
       question: row.question || '', answer: parts.answer, think: parts.think,
-      sources: historySources(row.netSearchContent),
+      search: [], sources: historySources(row.netSearchContent),
       usage: row.promptTokens ? {promptTokens: row.promptTokens} : null,
-    }
-  })
+    })
+  }
   return {turns, messages}
 }
