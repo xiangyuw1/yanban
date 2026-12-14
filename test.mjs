@@ -105,12 +105,32 @@ const mirrors = stream.mergeSources([
 assert.equal(mirrors.length, 4, '8 条转载镜像压成 4 条独立稿件')
 assert.deepEqual([...mirrors].map(r => r.url), ['https://a/1', 'https://b/2', 'https://d/4', 'https://f/6'])
 
+// 服务器托管版要摸到的浏览器面：两个 storage 袋、message 监听、弹窗、确认框
+function webBag(init = {}) {
+  const bag = {session:{...init.session}, local:{...init.local}, opened:[], replaced:[], listeners:{}, confirmAnswer:true}
+  bag.env = {
+    sessionStorage:{getItem: k => k in bag.session ? bag.session[k] : null,
+      setItem: (k, v) => { bag.session[k] = String(v) }, removeItem: k => { delete bag.session[k] }},
+    localStorage:{getItem: k => k in bag.local ? bag.local[k] : null,
+      setItem: (k, v) => { bag.local[k] = String(v) }, removeItem: k => { delete bag.local[k] }},
+    history:{replaceState: (state, title, url) => bag.replaced.push(url)},
+    addEventListener: (type, fn) => { bag.listeners[type] = fn },
+    confirm: () => bag.confirmAnswer,
+    window:{open: url => { bag.opened.push(url); return {closed:false} }, location:{href:''}, alert(){}},
+    location:{protocol:'https:', href:init.href || 'https://yanban.example/'},
+    atob: s => Buffer.from(s, 'base64').toString('binary'),
+  }
+  return bag
+}
+
 // ---------- app.js 网页模式：外部检索 + 载荷 ----------
 const {fields, get: byId} = panel()
 const getElementById = byId
 let request, asked = []
+const webEnv = webBag()
 const context = {
-  document:{getElementById, createElement: () => stub()}, location:{protocol:'https:'},
+  ...webEnv.env,
+  document:{getElementById, createElement: () => stub()}, location:{protocol:'https:', href:'https://yanban.example/'},
   clearTimeout, AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
   Option: class {constructor(text,value){this.text=text;this.value=value}},
   fetch: async (url, options={}) => {
@@ -141,9 +161,13 @@ assert.equal(getElementById('native').checked, true, '退回时打开 netGo')
 assert.deepEqual([...(lastExternal || [])], [], '退回时没有外部来源')
 context.chat = realChat
 getElementById('native').checked = false
-getElementById('key').onchange()
-assert.match(fields.keynote.textContent, /静态网页版不保存密钥/, /静态网页版不保存密钥/)
-fields.key.value = 'test-key'
+getElementById('engine').value = 'Tavily'
+getElementById('remember').checked = true
+getElementById('key').value = 'test-key'
+await getElementById('key').onchange()
+assert.match(getElementById('keynote').textContent, /本标签页会话（sessionStorage/, '网页版默认只落 sessionStorage')
+assert.equal(JSON.parse(webEnv.session.genaiSearchKeys).Tavily, 'test-key')
+assert.equal(webEnv.local.genaiSearchKeys, undefined, '未勾选持久化时不写磁盘')
 for (const engine of ['Brave','Exa','Tavily']) {
   fields.engine.value = engine
   await submit()
@@ -281,14 +305,17 @@ const keyStore = {}
 let storageListener
 const live = jwt(Math.floor(Date.now()/1000) + 3600, 'demo-user')
 keyStore.Tavily = 'fixture-key'
+const saved = []
 const ext = {
-  document:{getElementById: side.get, createElement: () => stub()}, location:{protocol:'chrome-extension:'},
+  ...webBag().env,
+  document:{getElementById: side.get, createElement: () => stub()}, location:{protocol:'chrome-extension:', href:'chrome-extension://abcdefghijklmnop/'},
   clearTimeout, AbortSignal, setTimeout, URL, TextDecoderStream, AbortController,
   Option: class {constructor(text,value){this.text=text;this.value=value}},
   chrome:{
     runtime:{sendMessage: async message => {
       messages.push(message)
       if (message.type === 'credential:get') return {ok:true, credential:{token:live, account:'demo-user', exp:Date.now()+3600e3}}
+      if (message.type === 'credential:set') { saved.push(message.credential); return {ok:true, credential:message.credential} }
       if (message.type === 'search-key:set') {
         if (message.remember && message.key) keyStore[message.engine] = message.key
         else delete keyStore[message.engine]
@@ -308,11 +335,13 @@ runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), ext)
 runInNewContext(readFileSync('ui/app.js','utf8'), ext)
 runInNewContext(readFileSync('ui/genai.js','utf8'), ext)
 await new Promise(resolve => setImmediate(resolve))
-assert.deepEqual(messages.map(m => m.type), ['credential:get', 'search-key:get'], '打开侧栏即复用凭证与检索密钥')
+const sent = () => messages.filter(m => m.type !== 'credential:set').map(m => m.type)
+assert.deepEqual(sent(), ['credential:get', 'search-key:get'], '打开侧栏即复用凭证与检索密钥')
+assert.ok(messages.some(m => m.type === 'credential:set'), '插件版接到的凭证同样经 background 落到 storage.session')
 assert.match(side.get('cred').textContent, /已连接 demo-user，凭证剩余约 1 小时/)
 assert.equal(side.get('access').value, '', 'token 不写进可见输入框')
 side.get('login').onclick()
-assert.deepEqual(messages.map(m => m.type), ['credential:get', 'search-key:get', 'credential:login'])
+assert.deepEqual(sent(), ['credential:get', 'search-key:get', 'credential:login'])
 storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()+3600e3}}}, 'session')
 assert.match(side.get('cred').textContent, /已连接 demo-user/)
 storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()-1000}}}, 'session')
@@ -326,7 +355,9 @@ assert.match(side.get('status').textContent, /登录/, '凭证过期后拒绝发
 assert.equal(request, null, '过期凭证不会被用于请求')
 await side.get('forget').onclick()
 assert.match(side.get('cred').textContent, /凭证已清除/)
-assert.deepEqual(messages.map(m => m.type), ['credential:get','search-key:get','credential:login','credential:clear'])
+assert.deepEqual(sent(),
+  ['credential:get', 'search-key:get', 'credential:login', 'credential:clear', 'credential:clear'],
+  '发现过期就清掉存储，再手动清除也不会出错')
 
 // 检索密钥：仅内存持久化、按引擎分别保存、可清除
 assert.match(side.get('keynote').textContent, /已记住 Tavily 密钥/, '打开侧栏即恢复已存密钥')
@@ -447,3 +478,122 @@ assert.match(html, /<strong>加粗<\/strong>/)
 assert.match(html, /<table>/)
 assert.match(html, /x &lt; y/)
 assert.doesNotMatch(html, /<img|href="javascript:/)
+
+// ---------- 服务器托管版：桥接接收、存储降级、深链清理 ----------
+{
+  const legacy = jwt(Math.floor(Date.now()/1000) + 7200, 'demo-user')
+  const second = jwt(Math.floor(Date.now()/1000) + 3600, 'other-user')
+  const bag = webBag({local:{
+    'yanban.search.keys': JSON.stringify({Tavily:'legacy-key'}),
+    'yanban.credential': JSON.stringify({token: legacy, account:'demo-user', exp: Date.now()+7200e3}),
+    'yanban.native':'true', 'yanban.think':'true',
+  }, href:'https://yanban.example/'})
+  const p = panel()
+  const env = {...bag.env, document:{getElementById: p.get, createElement: () => stub()},
+    AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
+    Option: class {constructor(t,v){this.text=t;this.value=v}},
+    fetch: async (url, options={}) => {request = {url, options}
+      return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')}}
+  runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), env)
+  runInNewContext(readFileSync('ui/bridge.js','utf8'), env)
+  assert.equal(bag.local['yanban.credential'], undefined, '旧版明文 localStorage 字段被清除')
+  assert.equal(JSON.parse(bag.session.genaiCredential).token, legacy, '搬进 sessionStorage')
+  assert.equal(JSON.parse(bag.session.genaiSearchKeys).Tavily, 'legacy-key')
+  runInNewContext(readFileSync('ui/token.js','utf8') + '\n' + readFileSync('ui/genai.js','utf8'), env)
+  runInNewContext(readFileSync('ui/app.js','utf8'), env)
+  await new Promise(r => setImmediate(r))
+  assert.match(p.get('cred').textContent, /已连接 demo-user/, 'sessionStorage 里的凭证自动接上')
+  assert.equal(p.get('access').value, '', 'token 不写进输入框')
+  p.get('access').value = ''
+  p.get('limit').value = '30000'
+  p.get('question').value = '接上的凭证能用吗'
+  p.get('online').checked = false
+  await p.get('compose').onsubmit({preventDefault(){}})
+  assert.equal(request.options.headers['X-Access-Token'], legacy, '恢复的凭证直接用于请求')
+
+  // 桥接：只认共享口令 + 白名单来源
+  const receive = bag.listeners.message
+  receive({data:{type:'genai-bridge', token:'wrong', credential:{token:second}}, origin:'https://yanban.example/'})
+  assert.notEqual(p.get('cred').textContent, '')
+  receive({data:{type:'genai-bridge', token:'yanban-bridge-v1', credential:{token:second, account:'other-user'}}, origin:'https://evil.example'})
+  assert.match(p.get('status').textContent, /未授权来源/, '白名单外的 origin 丢弃')
+  assert.equal(request.options.headers['X-Access-Token'], legacy, '未授权凭证没有被采用')
+  p.get('bridge').value = 'https://relay.example  https://second.example'
+  receive({data:{type:'genai-bridge', token:'yanban-bridge-v1', credential:{token:second, account:'other-user', exp:Date.now()+3600e3}}, origin:'https://relay.example'})
+  assert.match(p.get('cred').textContent, /已连接 other-user/, '白名单里的自定义 origin 生效')
+  assert.equal(JSON.parse(bag.session.genaiCredential).token, second, '接到的凭证写入 sessionStorage')
+
+  p.get('login').onclick()
+  assert.deepEqual(bag.opened, ['https://genai.shanghaitech.edu.cn/htk/user/login'], '网页版打开官方登录入口')
+  assert.match(p.get('status').textContent, /桥接脚本/)
+  p.get('grab').onclick()
+  assert.match(p.get('status').textContent, /读不到跨域标签页/)
+
+  // localStorage 落盘要显式勾选，且确认框可否决
+  bag.confirmAnswer = false
+  p.get('persist').checked = true
+  p.get('persist').onchange()
+  await new Promise(r => setImmediate(r))
+  assert.equal(p.get('persist').checked, false, '拒绝确认则不落盘')
+  assert.equal(bag.local.genaiCredential, undefined)
+  bag.confirmAnswer = true
+  p.get('persist').checked = true
+  p.get('persist').onchange()
+  await new Promise(r => setImmediate(r))
+  assert.equal(JSON.parse(bag.local.genaiCredential).token, second, '勾选后写入 localStorage')
+  p.get('key').value = 'tvly-new'
+  p.get('remember').checked = true
+  await p.get('key').onchange()
+  assert.match(p.get('keynote').textContent, /localStorage/)
+  p.get('persist').checked = false
+  p.get('persist').onchange()
+  await new Promise(r => setImmediate(r))
+  assert.equal(bag.local.genaiCredential, undefined, '取消勾选即清除落盘副本')
+  await p.get('wipe').onclick()
+  assert.equal(bag.session.genaiCredential, undefined, '一键清除本机数据')
+  assert.equal(p.get('key').value, '')
+}
+
+// 深链 ?token= 收进来后要抹掉地址栏
+{
+  const deep = jwt(Math.floor(Date.now()/1000) + 600, 'demo-user')
+  const bag = webBag({href: 'https://yanban.example/?token=' + deep + '&from=mail'})
+  const p = panel()
+  const env = {...bag.env, document:{getElementById: p.get, createElement: () => stub()}, AbortSignal, setTimeout, URL,
+    TextDecoderStream, AbortController, Option: class {}, fetch: async () => ({ok:true, json: async () => ({success:true, result:{records:[]}})})}
+  runInNewContext(readFileSync('ui/markdown-it.min.js','utf8'), env)
+  runInNewContext(readFileSync('ui/token.js','utf8') + '\n' + readFileSync('ui/genai.js','utf8'), env)
+  runInNewContext(readFileSync('ui/app.js','utf8'), env)
+  await new Promise(r => setImmediate(r))
+  assert.match(p.get('cred').textContent, /已连接 demo-user/, '深链 token 被接住')
+  assert.equal(bag.replaced.length, 1)
+  assert.ok(!String(bag.replaced[0]).includes('token'), '地址栏不再残留 token')
+  assert.match(String(bag.replaced[0]), /from=mail/, '其它参数保留')
+}
+
+// 注入侧：genai 页面里把 token 主动发给父窗口
+{
+  const fresh = jwt(Math.floor(Date.now()/1000) + 900, 'demo-user')
+  const posts = []
+  const injected = {
+    location:{hostname:'genai.shanghaitech.edu.cn', href:'https://genai.shanghaitech.edu.cn/dialogue'},
+    localStorage:{getItem: k => k === 'pro__Access-Token' ? JSON.stringify({value: fresh, expire:'2026-12-15T00:00:00Z'}) : null},
+    window:{opener:{closed:false, postMessage: (payload, target) => posts.push([payload, target])}},
+    atob: s => Buffer.from(s, 'base64').toString('binary'), setTimeout: () => 0, setInterval: () => 0, document:{addEventListener(){}},
+  }
+  runInNewContext(readFileSync('ui/bridge.js','utf8'), injected)
+  assert.equal(posts.length, 2, '对允许列表逐个投递')
+  assert.equal(posts[0][0].type, 'genai-bridge')
+  assert.equal(posts[0][0].token, 'yanban-bridge-v1')
+  assert.equal(posts[0][0].credential.token, fresh)
+  assert.deepEqual(posts.map(p => p[1]), ['http://localhost:8080', 'http://127.0.0.1:8099'])
+
+  const strangers = {...injected, window:{opener:{closed:false, postMessage: (payload, target) => posts.push([payload, target])}}}
+  strangers.location = {hostname:'evil.example', href:'https://evil.example/'}
+  runInNewContext(readFileSync('ui/bridge.js','utf8'), strangers)
+  assert.equal(posts.length, 2, '非官网页面不投递')
+
+  const noOpener = {...injected, window:{}}
+  runInNewContext(readFileSync('ui/bridge.js','utf8'), noOpener)
+  assert.equal(posts.length, 2, '不是我们打开的窗口就不投递')
+}

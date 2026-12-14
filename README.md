@@ -2,18 +2,18 @@
 
 上海科技大学 GenAI 的前端替身。浏览器直连校方接口，不经过任何中转服务器；你问什么、模型答什么，只有你的浏览器和校方平台之间看得见。
 
-## 拿凭证（不用把密码交给这个扩展）
+## 拿凭证（学号密码只进入官方页面）
 
-插件跟随官方登录页取回凭证，学号密码只进入 IDS 页面：
+插件版跟随官方登录页取回凭证：
 
 1. `chrome://extensions` 开启开发者模式 → 加载已解压的扩展程序 → 选 `ui` 目录。
 2. 点扩展图标打开侧栏，展开右上角「设置」，点“用校内账号登录” → 新标签页走官方 `/htk/user/login` → CAS → 你在官方页面输账号密码。
 3. 登录完成后跳转地址形如 `https://genai.shanghaitech.edu.cn?token=…`，扩展从地址栏取回 token 并自动关闭该标签页。地址栏没有 token 时，退而读该标签页的 `localStorage['pro__Access-Token']`（仅在你点过按钮、且本标签页确实走过 IDS 之后）。
 4. 已经在官网登录过，可直接点“读取已登录页”。
 
-静态网页版做不到这一步：`/htk/user/login` 与 `/htk/oauth/callback` 对外站 Origin 返回 403 `Invalid CORS request`，跨站 fetch 也读不到 302 的 `Location`。所以静态页仍需在“或粘贴 X-Access-Token”里手工填入，或改用插件版。
+服务器托管的网页版做不到跨站抓取：`/htk/user/login` 与 `/htk/oauth/callback` 对外站 Origin 返回 403 `Invalid CORS request`，跨站 fetch 也读不到 302 的 `Location`。所以下面「部署到服务器」一节给了两条替代路——装桥接脚本自动回填，或登录后把 `?token=` 手工粘贴。
 
-凭证只写入 `chrome.storage.session`：浏览器关闭即失效，不落磁盘、不进输入框、不回显。token 是 HS256 JWT，有效期 24 小时（`exp` = 签发 + 86400），过期后界面提示重新登录。
+token 是 HS256 JWT，有效期 24 小时（`exp` = 签发 + 86400），过期即从存储清除并提示重新登录；它不进输入框、不回显、不打进日志。存储位置见下面的矩阵。
 
 ## 这个前端比官网好在哪
 
@@ -35,6 +35,39 @@
 | 请求 DTO | `thinking` / `netGo` / `stream` 为布尔，`maxToken` / `promptTokens` 为整数；`reasoning_effort`、`chat_template_kwargs`、`params`、`headers` 等一律被静默丢弃 |
 | 模型可用性 | 平台列表随账号权限变化（本账号在售 8 个文本模型，7 个可开思考）；`showStatusList=2,3` 会带出已下架仍可调用或无权限的条目 |
 | 检索可复现性 | 同一问题两次 `netGo` 调用：20 条 URL 零重叠（Jaccard 0.00），`library.*` 命中 3 条 vs 0 条；单批结果里可混入互斥叙事。详见 `docs/联网搜索实测.md` |
+
+## 部署到服务器（aria-ng 那种形态）
+
+服务器只托管静态文件，会话、检索、取凭证全在用户浏览器里发生；服务器不经手密码，也不经手对话内容。前提没变：**用户浏览器必须能访问 `genai.shanghaitech.edu.cn`**（校内或 VPN），把页面放到公网并不会让校外变得可用。
+
+```
+nginx:  root /srv/yanban;location / { try_files $uri $uri/ =404; }   # 无需反代 genai
+```
+
+取凭证走**桥接脚本**：我们站点点「用校内账号登录」→ `window.open` 官方 `/htk/user/login` → 用户在官方页输密码 → 回到 genai 域后，油猴脚本读 `localStorage['pro__Access-Token']`（或跳转地址里的 `?token=`）→ `postMessage` 回你的站点。
+
+1. 装 Tampermonkey，导入 `userscript/genai-bridge.user.js`，把顶部 `RELAY` 改成你的站点 origin（必须完全一致，含协议、不带结尾斜杠）。
+2. 网页版里「允许接收凭证的来源」填同一个 origin（同源与官网默认已放行）。
+3. 口令 `yanban-bridge-v1` 只是防误收，不是密钥；换站点时顺手改一个。
+
+| 能力 | 插件版 | 服务器网页版 |
+| --- | --- | --- |
+| 会话 / 模型列表 / `thinking` / `netGo` | ✅ | ✅ 实测接口对任意 Origin 反射 CORS |
+| 思维链、来源并集去重、用量 | ✅ | ✅ |
+| 外部检索 Tavily / Exa | ✅ | ✅ 两家都发 CORS 头 |
+| 外部检索 Brave | ✅ | ❌ preflight 直接 301，浏览器直连被拒，需自建转发 |
+| 自动取凭证 | 内置（读跳转地址） | 需装桥接脚本；否则登录后手贴 `?token=` |
+
+## 凭证与密钥存在哪里
+
+| | 插件版 | 网页版 |
+| --- | --- | --- |
+| 访问令牌 | `chrome.storage.session`（关浏览器失效） | `sessionStorage`（关标签页失效） |
+| 检索密钥 | 同上，按引擎分别保存 | 同上 |
+| 可选落盘 | 无（刻意不做） | 勾选「同时写入本机 localStorage」并确认后写入，共享电脑别勾 |
+| 撤销 | 「清除凭证」 | 「清除凭证」/「清除本机数据」，或取消落盘勾选（立即删除磁盘副本） |
+
+旧版本曾把令牌与密钥明文放在 `localStorage`，`ui/bridge.js` 会在页面加载时把它们搬进 `sessionStorage` 并删除原值；桥接脚本本身也可作为书签在官网页面手动执行一次。
 
 ## 运行
 

@@ -80,6 +80,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.type === 'credential:read-tab')
     return readAnyTab().then(credential => respond(credential ? {ok: true, credential}
       : {ok: false, error: '没有已登录的 GenAI 标签页，请先在官网登录。'})), true
+  if (message.type === 'credential:set')
+    return saveCredential(message.credential?.token)
+      .then(credential => respond(credential ? {ok: true, credential} : {ok: false, error: '凭证无效或已过期。'})), true
   if (message.type === 'credential:clear')
     return chrome.storage.session.remove(CREDENTIAL).then(() => respond({ok: true})), true
   if (message.type === 'search-key:set')
