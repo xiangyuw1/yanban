@@ -10,8 +10,32 @@ const isImageModel = m => /image|dall|flux/i.test((m.aiType || '') + ' ' + (m.ai
 
 $('fill').hidden = !extension
 $('login').hidden = $('grab').hidden = $('forget').hidden = !extension
-$('engine').onchange = () => { $('key').value = '' }
+$('rememberWrap').hidden = $('forgetKey').hidden = !extension
 $('online').onchange = () => { if ($('online').checked) $('settings').open = true }
+
+function keyNote(engine, remembered) {
+  $('keynote').textContent = !extension ? '静态网页版不保存密钥，只留在本页输入框。'
+    : remembered ? `已记住 ${engine} 密钥到本次浏览器会话（仅内存，关闭浏览器即失效）。`
+      : `${engine} 密钥未保存，只留在本页输入框。`
+}
+async function rememberKey() {
+  const engine = $('engine').value, key = $('key').value.trim()
+  if (!extension) return keyNote(engine, false)
+  const result = await send({type:'search-key:set', engine, key, remember: $('remember').checked})
+  keyNote(engine, result.remembered)
+}
+$('engine').onchange = async () => {
+  $('key').value = ''
+  const found = await send({type:'search-key:get', engine: $('engine').value})
+  if (found.ok) $('key').value = found.key
+  keyNote($('engine').value, !!found.ok)
+}
+$('key').onchange = () => rememberKey()
+$('forgetKey').onclick = async () => {
+  await send({type:'search-key:clear'})
+  $('key').value = ''
+  keyNote($('engine').value, false)
+}
 
 function showCredential(credential) {
   if (!credential?.token) return
@@ -43,6 +67,11 @@ if (extension) {
     if (area === 'session' && changes.genaiCredential?.newValue) showCredential(changes.genaiCredential.newValue)
   })
   send({type:'credential:get'}).then(result => result.ok && showCredential(result.credential))
+  send({type:'search-key:get', engine: $('engine').value}).then(found => {
+    if (!found.ok) return
+    $('key').value = found.key
+    keyNote($('engine').value, true)
+  })
 }
 
 async function search(engine, key, query) {
@@ -90,6 +119,7 @@ $('compose').onsubmit = async event => {
         say('没有检索密钥，本轮改用校方 netGo：结果不可复现，且只有约 100 字摘要，别当事实依据。')
       } else {
         say('正在检索…')
+        rememberKey()
         const rows = await search($('engine').value,key,query)
         if (!rows.length) return say('没有可用来源，请修改问题或关闭检索。')
         external = rows.map(r=>({url:r.url, title:r.title, from:'外部', note:r.text.slice(0,140)}))
@@ -149,7 +179,7 @@ $('fill').onclick = async () => {
 const historyMessages = []
 let controller
 function busy(active) {
-  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget'])
+  for (const id of ['build','model','limit','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey'])
     $(id).disabled = active
 }
 $('refresh').onclick = async () => {

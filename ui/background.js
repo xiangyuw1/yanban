@@ -2,6 +2,7 @@ importScripts('token.js')
 
 const CREDENTIAL = 'genaiCredential'
 const FLOWS = 'genaiLoginFlows'
+const SEARCH_KEYS = 'genaiSearchKeys'
 const LOGIN_URL = GENAI_ORIGIN + '/htk/user/login'
 const LS_KEYS = ['pro__Access-Token', 'Access-Token']
 
@@ -81,5 +82,21 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       : {ok: false, error: '没有已登录的 GenAI 标签页，请先在官网登录。'})), true
   if (message.type === 'credential:clear')
     return chrome.storage.session.remove(CREDENTIAL).then(() => respond({ok: true})), true
+  if (message.type === 'search-key:set')
+    return (async () => {
+      const all = (await chrome.storage.session.get(SEARCH_KEYS))[SEARCH_KEYS] || {}
+      if (message.remember && message.key) all[message.engine] = message.key
+      else delete all[message.engine]
+      await chrome.storage.session.set({[SEARCH_KEYS]: all})
+      respond({ok: true, remembered: !!all[message.engine], count: Object.keys(all).length})
+    })(), true
+  if (message.type === 'search-key:get')
+    return (async () => {
+      const all = (await chrome.storage.session.get(SEARCH_KEYS))[SEARCH_KEYS] || {}
+      const key = all[message.engine]
+      respond(key ? {ok: true, key, engine: message.engine} : {ok: false, error: '该引擎没有已保存的密钥。'})
+    })(), true
+  if (message.type === 'search-key:clear')
+    return chrome.storage.session.remove(SEARCH_KEYS).then(() => respond({ok: true})), true
   return respond({ok: false, error: '未知请求。'})
 })

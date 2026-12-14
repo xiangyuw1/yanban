@@ -23,7 +23,9 @@
 <p>默认走外部检索（Tavily/Brave/Exa，给到正文片段）；没填密钥时自动退回校方 netGo 并提示。校方 netGo 只作补充来源，结果与来源列表会合并去重、把招标采购类公告排到最后。深度思考是后端布尔开关，档位由模型决定。</p>
 <details id="settings"><summary>检索设置</summary>
 <section><select id="engine" aria-label="搜索服务"><option>Tavily</option><option>Brave</option><option>Exa</option></select>
-<input id="key" type="password" autocomplete="off" placeholder="API Key · 仅本页临时使用" aria-label="搜索密钥"></section></details>
+<input id="key" type="password" autocomplete="off" placeholder="API Key" aria-label="搜索密钥"><button type="button" id="forgetKey">清除密钥</button></section>
+<p><label id="rememberWrap"><input type="checkbox" id="remember" checked> 记住密钥到浏览器关闭（只在内存，不写磁盘）</label></p>
+<p id="keynote">密钥只留在本页输入框。</p></details>
 <p id="status" role="status"></p>
 <article hidden id="result">
 <h2>本轮请求副本</h2><div id="sources"></div>

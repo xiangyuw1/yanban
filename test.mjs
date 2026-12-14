@@ -140,6 +140,8 @@ assert.equal(getElementById('native').checked, true, '退回时打开 netGo')
 assert.deepEqual([...(lastExternal || [])], [], '退回时没有外部来源')
 context.chat = realChat
 getElementById('native').checked = false
+getElementById('key').onchange()
+assert.match(fields.keynote.textContent, /静态网页版不保存密钥/, /静态网页版不保存密钥/)
 fields.key.value = 'test-key'
 for (const engine of ['Brave','Exa','Tavily']) {
   fields.engine.value = engine
@@ -274,27 +276,41 @@ assert.match(anonSrc.appended[1].title, /仅给约 100 字摘要/, '校方来源
 // ---------- app.js 扩展模式：自动取凭证 ----------
 const side = panel()
 const messages = []
+const keyStore = {}
 let storageListener
 const live = jwt(Math.floor(Date.now()/1000) + 3600, 'demo-user')
+keyStore.Tavily = 'fixture-key'
 const ext = {
   document:{getElementById: side.get, createElement: () => stub()}, location:{protocol:'chrome-extension:'},
   AbortSignal, setTimeout, URL, TextDecoderStream, AbortController,
   Option: class {constructor(text,value){this.text=text;this.value=value}},
   chrome:{
-    runtime:{sendMessage: async message => { messages.push(message); return message.type === 'credential:get'
-      ? {ok:true, credential:{token:live, account:'demo-user', exp:Date.now()+3600e3}} : {ok:true} }},
+    runtime:{sendMessage: async message => {
+      messages.push(message)
+      if (message.type === 'credential:get') return {ok:true, credential:{token:live, account:'demo-user', exp:Date.now()+3600e3}}
+      if (message.type === 'search-key:set') {
+        if (message.remember && message.key) keyStore[message.engine] = message.key
+        else delete keyStore[message.engine]
+        return {ok:true, remembered:!!keyStore[message.engine]}
+      }
+      if (message.type === 'search-key:get')
+        return keyStore[message.engine] ? {ok:true, key:keyStore[message.engine], engine:message.engine} : {ok:false, error:'该引擎没有已保存的密钥。'}
+      if (message.type === 'search-key:clear') { for (const k of Object.keys(keyStore)) delete keyStore[k]; return {ok:true} }
+      return {ok:true}
+    }},
     storage:{onChanged:{addListener: fn => storageListener = fn}, session:{remove: async () => {}}},
   },
   fetch: async (url, options={}) => {request = {url, options}; return new Response('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\ndata: [DONE]\n\n')},
 }
+side.get('engine').value = 'Tavily'
 runInNewContext(readFileSync('ui/app.js','utf8'), ext)
 runInNewContext(readFileSync('ui/genai.js','utf8'), ext)
 await new Promise(resolve => setImmediate(resolve))
-assert.deepEqual(messages.map(m => m.type), ['credential:get'], '打开侧栏即尝试复用已存凭证')
+assert.deepEqual(messages.map(m => m.type), ['credential:get', 'search-key:get'], '打开侧栏即复用凭证与检索密钥')
 assert.match(side.get('cred').textContent, /已连接 demo-user，凭证剩余约 1 小时/)
 assert.equal(side.get('access').value, '', 'token 不写进可见输入框')
 side.get('login').onclick()
-assert.deepEqual(messages.map(m => m.type), ['credential:get','credential:login'])
+assert.deepEqual(messages.map(m => m.type), ['credential:get', 'search-key:get', 'credential:login'])
 storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()+3600e3}}}, 'session')
 assert.match(side.get('cred').textContent, /已连接 demo-user/)
 storageListener({genaiCredential:{newValue:{token:live, account:'demo-user', exp:Date.now()-1000}}}, 'session')
@@ -308,7 +324,36 @@ assert.match(side.get('status').textContent, /登录/, '凭证过期后拒绝发
 assert.equal(request, null, '过期凭证不会被用于请求')
 await side.get('forget').onclick()
 assert.match(side.get('cred').textContent, /凭证已清除/)
-assert.deepEqual(messages.map(m => m.type), ['credential:get','credential:login','credential:clear'])
+assert.deepEqual(messages.map(m => m.type), ['credential:get','search-key:get','credential:login','credential:clear'])
+
+// 检索密钥：仅内存持久化、按引擎分别保存、可清除
+assert.match(side.get('keynote').textContent, /已记住 Tavily 密钥/, '打开侧栏即恢复已存密钥')
+assert.equal(side.get('key').value, 'fixture-key', '恢复的密钥填回输入框')
+keyStore.Brave = undefined
+side.get('engine').value = 'Brave'
+await side.get('engine').onchange()
+assert.equal(side.get('key').value, '', '换到没有密钥的引擎时清空')
+assert.match(side.get('keynote').textContent, /未保存/)
+side.get('engine').value = 'Tavily'
+await side.get('engine').onchange()
+assert.equal(side.get('key').value, 'fixture-key', '换回来自动填')
+side.get('key').value = 'rotated-key'
+side.get('remember').checked = false
+await side.get('key').onchange()
+assert.equal(keyStore.Tavily, undefined, '不勾选就不落存储')
+assert.match(side.get('keynote').textContent, /未保存/)
+side.get('remember').checked = true
+await side.get('key').onchange()
+assert.equal(keyStore.Tavily, 'rotated-key')
+side.get('question').value = '带密钥提问'
+side.get('access').value = 'fixture'
+side.get('limit').value = '30000'
+side.get('online').checked = true
+await side.get('compose').onsubmit({preventDefault(){}})
+assert.equal(keyStore.Tavily, 'rotated-key', '发送时也会顺带保存当前密钥')
+await side.get('forgetKey').onclick()
+assert.equal(keyStore.Tavily, undefined, '清除密钥')
+assert.equal(side.get('key').value, '')
 
 // ---------- background.js：跟随官方登录页取回凭证 ----------
 const sw = {events: {}, store: {}, closed: [], URL, atob: s => Buffer.from(s, 'base64').toString('binary')}
@@ -333,7 +378,7 @@ sw.chrome = {
 sw.importScripts = file => runInNewContext(readFileSync('ui/' + file,'utf8'), sw)
 const storageRead = {}
 runInNewContext(readFileSync('ui/background.js','utf8'), sw)
-const ask = type => new Promise(resolve => sw.events.message({type}, {id:'ext'}, resolve))
+const ask = payload => new Promise(resolve => sw.events.message(typeof payload === 'string' ? {type:payload} : payload, {id:'ext'}, resolve))
 const commit = (tabId, url) => sw.events.committed({tabId, frameId:0, url})
 const future = jwt(Math.floor(Date.now()/1000) + 7200, 'demo-user')
 const stale = jwt(Math.floor(Date.now()/1000) - 60, 'demo-user')
@@ -377,3 +422,12 @@ assert.equal((await ask('credential:read-tab')).credential.token, future)
 await ask('credential:clear')
 assert.equal((await ask('credential:get')).ok, false, '清除后需要重新登录')
 assert.equal((await ask('something:else')).ok, false)
+
+// background.js 里的同一套规则
+await ask({type:'search-key:set', engine:'Exa', key:'k-exa', remember:true})
+assert.equal((await ask({type:'search-key:get', engine:'Exa'})).key, 'k-exa')
+await ask({type:'search-key:set', engine:'Exa', key:'k-exa', remember:false})
+assert.equal((await ask({type:'search-key:get', engine:'Exa'})).ok, false, 'remember:false 等于删除')
+await ask({type:'search-key:set', engine:'Brave', key:'k-brave', remember:true})
+await ask({type:'search-key:clear'})
+assert.equal((await ask({type:'search-key:get', engine:'Brave'})).ok, false)
