@@ -82,23 +82,58 @@ a, summary { color:var(--green) }
   footer label { padding:5px; font-size:12px }
   #build { width:32px; height:32px }
 }
-#drawer { position:fixed; z-index:2; left:0; top:0; height:100dvh }
-#drawer > summary { list-style:none; width:0; height:0; overflow:hidden; position:absolute }
-#drawer .drawer-body {
-  position:fixed; left:0; top:0; width:min(380px,92vw); height:100dvh; overflow:auto;
-  background:white; border-right:1px solid var(--line); padding:16px; box-shadow:0 0 40px #192f2922;
+/* 历史侧栏与开关共用左上角，切换时开关保持原位。 */
+body { --sidebar:286px }
+header { padding-left:64px }
+#historyBtn, #reload {
+  display:grid; place-items:center; width:36px; height:36px;
+  border:0; background:transparent; color:var(--muted);
 }
-#drawer:not([open]) .drawer-body { display:none }
-#drawer h2 { margin:0 0 4px; font-size:16px }
-#drawer h2 small { display:block; font-weight:400; color:var(--muted); font-size:12px; margin-top:4px }
-#sessionList { list-style:none; margin:14px 0; padding:0; display:flex; flex-direction:column; gap:6px }
-#sessionList li { display:flex; gap:4px; align-items:stretch; border:1px solid var(--line); border-radius:12px; overflow:hidden }
-#sessionList button { border:0; border-radius:0; background:transparent; padding:9px 8px }
-#sessionList .session-open { flex:1; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-#sessionList .session-open:hover { color:var(--green); background:#edf4ef }
-#sessionList :is(.session-pin,.session-rename,.session-del) { font-size:12px; color:var(--muted) }
-#sessionList .session-del:hover { color:#964821; background:#f7ece7 }
-#find { flex:1; min-width:130px }
+#historyBtn { position:fixed; z-index:4; left:14px; top:15px }
+#historyBtn:is(:hover,[aria-expanded=true]), #reload:hover { color:var(--green); background:#e1ece5 }
+#drawer {
+  position:fixed; inset:0 auto 0 0; width:min(var(--sidebar),88vw); z-index:3;
+  background:#f2f5f1; border-right:1px solid var(--line); padding:0 12px 12px;
+}
+#drawer:not([hidden]) { display:flex; flex-direction:column }
+.drawer-head { display:flex; align-items:center; min-height:66px; padding-left:50px }
+.drawer-head h2 { font-size:16px; font-weight:600; margin:0 auto 0 0 }
+#find { width:100%; padding:10px 12px; border-radius:12px; font-size:14px; outline-color:var(--green) }
+#historyHint { margin:24px 6px; text-align:center; color:var(--muted); font-size:13px }
+#historyHint:empty, #shade { display:none }
+#sessionList { list-style:none; margin:14px 0 0; padding:0; overflow:auto; scrollbar-width:thin; flex:1 }
+#sessionList li { position:relative; margin-bottom:3px; border-radius:10px }
+#sessionList li:is(:hover,:focus-within,:has(details[open])) { background:#e3ece5 }
+#sessionList button, #more { background:transparent; border:0; font-size:14px }
+#sessionList .session-open {
+  display:block; width:100%; padding:10px 40px 10px 11px; text-align:left;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+#sessionList summary { position:absolute; right:4px; top:5px; padding:6px; list-style:none; font-size:12px; color:var(--muted) }
+#sessionList details[open] { padding:0 6px 6px; display:flex; justify-content:space-between }
+#sessionList details button { font-size:13px; padding:5px 12px; color:var(--green) }
+#sessionList details .session-del { color:#a34635 }
+#sessionList details button:hover, #sessionList summary:hover, #more:hover { background:white }
+@media (min-width:960px) {
+  body:has(#drawer:not([hidden])) { padding-left:var(--sidebar) }
+  body:has(#drawer:not([hidden])) header { padding-left:24px }
+  body:has(#drawer:not([hidden])) main { max-width:calc(100% - 96px) }
+}
+@media (max-width:959px) {
+  body:has(#drawer:not([hidden])) #shade {
+    display:block; position:fixed; inset:0; z-index:2; border:0; border-radius:0;
+    background:#142b2333; width:100%; height:100%;
+  }
+}
+@media (max-width:520px) {
+  header { padding-left:49px }
+  #historyBtn { top:10px; left:7px }
+  .drawer-head { min-height:56px; padding-left:40px }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #drawer:not([hidden]) { animation:revealHistory .18s ease-out }
+  @keyframes revealHistory { from { transform:translateX(-100%) } }
+}
 .reply .katex-display { overflow-x:auto; overflow-y:hidden; padding:.25em 0 }
 
 /* 右侧提问导航 */

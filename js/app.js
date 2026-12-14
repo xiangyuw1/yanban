@@ -285,8 +285,9 @@ let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','historyBtn','reload','find','more','keepMaterials'])
+  for (const id of ['build','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','grab','forget','remember','forgetKey','pop','wipe','reload','find','more','keepMaterials'])
     $(id).disabled = active
+  $("sessionList").inert = active
   if (!active) syncThink()
 }
 $('refresh').onclick = async () => {
@@ -536,9 +537,19 @@ async function chat(aiType, question, style) {
 }
 
 // ---------- 历史会话（服务端为准，插件不写磁盘） ----------
-$('historyBtn').onclick = () => {
-  $('drawer').open = !$('drawer').open
-  if ($('drawer').open) return loadSessions(true)
+function showHistory(open) {
+  const toggle = $('historyBtn')
+  $('drawer').hidden = !open
+  toggle.ariaExpanded = String(open)
+  toggle.title = toggle.ariaLabel = open ? '收起历史会话' : '展开历史会话'
+  if (!open) return toggle.focus()
+  $('options').open = false
+  if (!$('sessionList').inert) return loadSessions(true)
+}
+$('historyBtn').onclick = () => showHistory($('historyBtn').ariaExpanded !== 'true')
+$('shade').onclick = () => showHistory(false)
+document.onkeydown = event => {
+  if (event.key === 'Escape' && !$('drawer').hidden) showHistory(false)
 }
 $('reload').onclick = () => loadSessions(true)
 $('find').onchange = () => { sessionKeyword = $('find').value.trim(); return loadSessions(true) }
@@ -546,7 +557,14 @@ $('more').onclick = () => loadSessions(false)
 let sessionKeyword = ''
 
 async function loadSessions(reset, quiet) {
-  if (!readToken()) return say('先登录或粘贴访问令牌，才能读取历史。')
+  const hint = $('historyHint')
+  if (!readToken()) {
+    $('sessionList').replaceChildren()
+    $('more').hidden = true
+    hint.textContent = '请在设置中登录后查看历史会话。'
+    return
+  }
+  hint.textContent = '正在加载…'
   const page = reset ? 1 : sessionPage + 1
   if (!quiet) say('正在读取历史会话…')
   try {
@@ -555,8 +573,9 @@ async function loadSessions(reset, quiet) {
     sessionTotal = found.total
     sessionRows = reset ? found.records : sessionRows.concat(found.records)
     paintSessions()
+    hint.textContent = sessionRows.length ? '' : sessionKeyword ? '未找到相关会话' : '暂无历史会话'
     if (!quiet) say(`共 ${found.total} 个会话，已载入 ${sessionRows.length} 个。`)
-  } catch (error) { say(error.message || String(error)) }
+  } catch (error) { hint.textContent = error.message || String(error) }
 }
 
 function paintSessions() {
@@ -589,7 +608,13 @@ function paintSessions() {
       if (!confirm('从校方服务器删除这个会话？不可恢复。')) return
       return act(() => HISTORY.remove(readToken(), [row.chatGroupId]), '已删除', () => loadSessions(true, true))
     }
-    node.append(title, pin, rename, del)
+    const actions = document.createElement('details')
+    actions.name = 'session-actions'
+    const menu = document.createElement('summary')
+    menu.textContent = '•••'
+    menu.ariaLabel = '会话操作'
+    actions.append(menu, pin, rename, del)
+    node.append(title, actions)
     list.append(node)
   }
 }
@@ -628,7 +653,7 @@ async function openSession(chatGroupId) {
       $('model').value = last.aiType
       syncThink()
     }
-    $('drawer').open = false
+    showHistory(false)
     $('result').hidden = true
     say(`已载入 ${restored.turns.length} 轮，接着问就会继续在这个会话里（${groupId}）。`)
   } catch (error) { say(error.message || String(error)) }

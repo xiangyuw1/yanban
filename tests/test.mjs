@@ -797,6 +797,11 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
   p.get('native').checked = false
   await p.get('historyBtn').onclick()
   await new Promise(r => setImmediate(r))
+  assert.equal(p.get('drawer').hidden, false)
+  await p.get('historyBtn').onclick()
+  assert.equal(p.get('drawer').hidden, true)
+  await p.get('historyBtn').onclick()
+  assert.equal(p.get('historyBtn').ariaExpanded, 'true')
   assert.equal(p.get('sessionList').appended.length, 2, '历史列表渲染两条 / status=' + p.get('status').textContent)
   assert.equal(p.get('sessionList').appended[0].appended[0].textContent, '第一问')
   assert.match(p.get('status').textContent, /共 2 个会话，已载入 2 个/)
@@ -804,7 +809,7 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
   const articles = p.get('thread').appended
   assert.equal(articles.length, 2, '两轮历史落到对话区')
   assert.match(p.get('status').textContent, /已载入 2 轮，接着问就会继续在这个会话里（g7）/)
-  assert.equal(p.get('drawer').open, false, '载入后收起抽屉')
+  assert.equal(p.get('drawer').hidden, true, '载入后收起抽屉')
   // 继续追问：带上原 chatGroupId 与还原的上下文
   p.get('question').value = '第三问'
   await p.get('compose').onsubmit({preventDefault(){}})
@@ -822,10 +827,10 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
   assert.deepEqual([...fresh.messages], [], '「＋ 新对话」清空上下文：新会话从零开始')
   assert.equal(fresh.chatInfo, '新开')
   // 管理动作
-  await p.get('sessionList').appended[0].appended[2].onclick()   // 改名
+  await p.get('sessionList').appended[0].appended[1].appended[2].onclick()   // 改名
   await new Promise(r => setImmediate(r))
   assert.match(p.get('status').textContent, /已改名/)
-  await p.get('sessionList').appended[0].appended[3].onclick()   // 删除
+  await p.get('sessionList').appended[0].appended[1].appended[3].onclick()   // 删除
   await new Promise(r => setImmediate(r))
   assert.match(p.get('status').textContent, /已删除/)
   assert.ok(seen.some(r => r.url.includes('group/rename')))

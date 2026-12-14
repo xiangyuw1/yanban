@@ -4,10 +4,15 @@
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
 <link rel="stylesheet" href="css/style.css">
 <header>
+<button type="button" id="historyBtn" aria-expanded="false" aria-controls="drawer" title="展开历史会话" aria-label="展开历史会话">
+  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+    <rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M9 4v16"/>
+  </svg>
+</button>
 <b><i>✳</i> 研伴</b>
 <select id="model" aria-label="模型"><option value="deepseek-chat">deepseek-chat</option></select>
 
-<button type="button" id="historyBtn">🗂 历史</button>
+
 <button id="reset">＋ 新对话</button>
 <details id="options"><summary>设置</summary>
 <div class="panel">
@@ -31,12 +36,19 @@
 
 </div></details>
 </header>
-<details id="drawer"><summary>历史会话</summary><div class="drawer-body">
-<h2>历史会话 <small>存在校方服务器，本扩展不写磁盘</small></h2>
-<section><input id="find" type="search" placeholder="按问题关键词过滤" aria-label="过滤历史"><button type="button" id="reload">刷新</button></section>
-<ul id="sessionList"></ul>
-<button type="button" id="more">继续加载</button>
-</div></details>
+<button id="shade" type="button" tabindex="-1" aria-label="关闭历史会话"></button>
+<aside id="drawer" aria-labelledby="historyTitle" hidden>
+  <div class="drawer-head">
+    <h2 id="historyTitle">历史会话</h2>
+    <button type="button" id="reload" aria-label="刷新历史会话" title="刷新">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/></svg>
+    </button>
+  </div>
+  <input id="find" type="search" placeholder="搜索历史会话" aria-label="按问题关键词过滤">
+  <p id="historyHint" role="status"></p>
+  <ul id="sessionList"></ul>
+  <button type="button" id="more" hidden>加载更多</button>
+</aside>
 <main>
 <div id="thread" role="log" aria-label="对话记录"></div>
 <div class="dock">
