@@ -78,7 +78,7 @@ function sourceKey(row) {
   return [url, titleKey(row.title)]
 }
 
-function mergeSources(rows) {
+function dedupeSources(rows) {
   const urls = new Set(), titles = new Set(), kept = []
   for (const row of rows) {
     if (!/^https?:\/\//i.test(row.url || '')) continue
@@ -88,5 +88,10 @@ function mergeSources(rows) {
     if (title) titles.add(title)
     kept.push(row)
   }
+  return kept
+}
+
+function mergeSources(rows) {
+  const kept = dedupeSources(rows)
   return kept.filter(r => !NOISY_TITLE.test(r.title || '')).concat(kept.filter(r => NOISY_TITLE.test(r.title || '')))
 }

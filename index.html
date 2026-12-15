@@ -67,7 +67,7 @@
 <form id="compose">
 <div id="attachments" aria-live="polite"></div><input type="file" multiple hidden id="picker">
 <textarea id="question" rows="2" maxlength="5000" placeholder="输入问题，或粘贴文件…" aria-label="问题"></textarea>
-<footer><button type="button" id="attach" title="添加图片、PDF、文档或源码（发送时上传至校方）">＋ 附件</button><label><input type="checkbox" id="online" checked title="由模型决定是否检索，而不是每轮都塞资料"> 外部检索（模型自主）</label>
+<footer><button type="button" id="attach" title="添加图片、PDF、文档或源码（发送时上传至校方）">＋ 附件</button><label><input type="checkbox" id="online" checked title="模型可根据结果继续检索，每题最多 10 轮、共 20 个查询，每轮最多 3 个查询"> 外部检索（模型自主）</label>
 <label><input type="checkbox" id="native" title="校方检索同一问题两次结果零重叠（实测 Jaccard 0.00），且只给约 100 字摘要，建议只作补充"> 校方检索</label>
 <label><input type="checkbox" id="think"> 深度思考</label>
 <label>检索留痕 <select id="materials" aria-label="检索结果在后续轮次的留痕方式">

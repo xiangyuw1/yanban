@@ -146,6 +146,8 @@ assert.equal(searchApi.parseSearchRequest('没有标签'), null)
 assert.match(searchApi.materialsBlock([{url:'https://a', title:'标题', text:'正文'}], '原问题'), /\[1\] 标题\nhttps:\/\/a\n正文[\s\S]*原问题$/)
 assert.match(searchApi.materialsBlock([], '原问题'), /没有返回可用资料[\s\S]*原问题/)
 assert.match(searchApi.SEARCH_PROMPT, /<search>/)
+assert.doesNotMatch(searchApi.SEARCH_PROMPT, /站内|校内|校方|内部搜索|自带搜索|netGo/)
+assert.match(searchApi.SEARCH_PROMPT, /交叉验证/)
 assert.equal(searchApi.STYLE_PRESETS[''], '')
 assert.equal(searchApi.systemText(false, ''), '', '不检索也不选措辞时不下发 system')
 const traceStub = searchApi.materialsStub(
@@ -279,7 +281,7 @@ for (const engine of ['Brave','Exa','Tavily']) {
   assert.ok(!second.chatInfo.includes('javascript:'), '非 http 来源被丢弃')
   assert.deepEqual([...second.messages].slice(-2).map(m => m.role), ['user','assistant'], '第二轮补上问题与检索请求')
   assert.equal(second.messages.at(-1).content, '<search>{"queries":["问题一"]}</search>', '重复查询词已去重')
-  assert.ok(!second.messages.some(m => m.role === 'system'), '第二轮不再下发协议，避免反复检索')
+  assert.match(second.messages[0].content, /继续检索/, '模型可以看完资料再决定是否检索')
   assert.equal(fields.draft.value.split('\n\n').length > 1, true, '请求副本记录了检索过程')
   assert.match(fields.status.textContent, /已按模型要求检索 1 条资料并作答/)
 }
@@ -330,6 +332,128 @@ getElementById('question').value = '状态栏要说明留痕模式'
 await submit()
 assert.match(fields.status.textContent, /已按模型要求检索 .* 条资料并作答（留痕：薄记录）/)
 getElementById('materials').value = ''
+
+const preface = '根据已有资料，我先做一次补充检索，再结合两轮结果作答。\n\n'
+const followUpTag = '<search>{"queries":["Chrome extension Manifest V3 service worker limitations debugging","declarativeNetRequest dynamic rules limits 2025"]}</search>'
+const chunks = (...parts) => parts.map(content =>
+  'data: ' + JSON.stringify({choices:[{delta:{content}}]}) + '\n\n').join('') + 'data: [DONE]\n\n'
+for (const second of [frame(preface + followUpTag), chunks(preface + '<search', followUpTag.slice(7)),
+    chunks(preface.slice(0, 18), preface.slice(18), '<', 'sea', followUpTag.slice(4,-3), 'ch>')]) {
+  fields.question.value = '连续搜索测试'
+  calls = []
+  context.fetch = router(n => [SEARCH_TURN, second, ANSWER_TURN][n-1])
+  await submit()
+  const chats = chatCalls(calls)
+  assert.equal(chats.length, 3, '前言后的独立搜索命令应触发第二批检索')
+  assert.equal(JSON.parse(chats[2].options.body).messages.at(-1).content, followUpTag)
+  assert.deepEqual(calls.filter(c => c.url.includes('tavily')).map(c => JSON.parse(c.options.body).query),
+    ['问题一', ...JSON.parse(followUpTag.slice(8,-9)).queries])
+  const reply = fields.thread.appended.at(-1).appended.find(el => el.className === 'reply')
+  assert.match(reply.innerHTML, /最终答案/)
+  assert.doesNotMatch(reply.innerHTML, /补充检索|queries/)
+}
+for (const example of ['检索命令示例：\n' + followUpTag, preface + followUpTag + '\n这是示例。', preface + '这里是 <search> 标签']) {
+  fields.question.value = '展示示例'
+  calls = []
+  context.fetch = router(() => frame(example))
+  await submit()
+  assert.equal(calls.filter(c => c.url.includes('tavily')).length, 0)
+  assert.equal(chatCalls(calls).length, 1)
+  assert.match(fields.thread.appended.at(-1).appended.find(el => el.className === 'reply').innerHTML, /search/)
+}
+
+// 连续检索：前一批在 messages，新一批在 chatInfo，重复词和来源不重复请求或编号。
+{
+  fields.engine.value = 'Tavily'
+  fields.materials.value = 'stub'
+  fields.question.value = '多轮综合'
+  calls = []
+  const queries = []
+  const route = router(n => [
+    SEARCH_TURN, frame('<search>{"queries":["问题一","问题二"]}</search>'), ANSWER_TURN,
+  ][n - 1])
+  context.fetch = async (url, options) => {
+    if (!String(url).includes('tavily')) return route(url, options)
+    queries.push(JSON.parse(options.body).query)
+    const results = [{title:'采购公告', url:'https://first.example', content:'第一批原文'}]
+    if (queries.length === 2) results.push({title:'补充', url:'https://second.example', content:'第二批原文'})
+    return {ok:true, json:async () => ({results})}
+  }
+  await submit()
+  assert.deepEqual(queries, ['问题一','问题二'])
+  const payloads = chatCalls(calls).map(c => JSON.parse(c.options.body))
+  assert.equal(payloads.length, 3)
+  const last = payloads[2]
+  assert.equal(last.messages.at(-4).content, '多轮综合')
+  assert.equal(last.messages.at(-2).content, payloads[1].chatInfo)
+  assert.match(last.messages.at(-2).content, /\[1\] 采购公告/)
+  assert.match(last.chatInfo, /\[2\] 补充/)
+  assert.doesNotMatch(last.chatInfo, /第一批原文/)
+  assert.match(fields.draft.value, /第一批原文[\s\S]*第二批原文/)
+  const links = fields.thread.appended.at(-1).appended.find(el => el.className === 'net-src')
+  assert.match(links.appended.at(-2).textContent, /1\. 采购公告/)
+  assert.match(links.appended.at(-1).textContent, /2\. 补充/)
+  calls = []
+  context.fetch = router(() => ANSWER_TURN)
+  fields.question.value = '追问第二条'
+  await submit()
+  const trace = JSON.parse(chatCalls(calls)[0].options.body).messages.slice(-6)
+  assert.match(trace[2].content, /\[1\] 采购公告/)
+  assert.match(trace[4].content, /\[2\] 补充/)
+  assert.doesNotMatch(JSON.stringify(trace), /批原文/)
+  fields.materials.value = ''
+}
+for (const repeat of [true, false]) {
+  calls = []
+  fields.question.value = '检索停止条件'
+  context.fetch = router(n => repeat ? SEARCH_TURN : frame(`<search>{"queries":["检索${n}"]}</search>`))
+  await submit()
+  assert.equal(calls.filter(c => c.url.includes('tavily')).length, repeat ? 1 : 3)
+  assert.equal(chatCalls(calls).length, 4, '连续两轮没有新来源后停止')
+  const final = JSON.parse(chatCalls(calls).at(-1).options.body)
+  assert.match(final.chatInfo, /检索已结束/)
+  assert.ok(!final.messages.some(m => m.role === 'system'))
+  assert.match(fields.status.textContent, /仍请求检索/)
+}
+// 每轮都有新来源，分别触发轮数上限和累计查询上限。
+for (const [width, rounds, total] of [[1, 10, 10], [3, 7, 20]]) {
+  calls = []
+  fields.question.value = '检索预算测试'
+  const route = router(n => {
+    const queries = Array.from({length:width}, (_, i) => `检索${n}-${i}`)
+    return n > rounds ? ANSWER_TURN : frame('<search>' + JSON.stringify({queries}) + '</search>')
+  })
+  let requests = 0
+  context.fetch = async (url, options) => {
+    if (!String(url).includes('tavily')) return route(url, options)
+    const link = 'https://test.example/' + (++requests)
+    return {ok:true, json:async () => ({results:[{url:link, title:'源' + requests}]})}
+  }
+  await submit()
+  const chats = chatCalls(calls).map(c => JSON.parse(c.options.body))
+  assert.equal(requests, total)
+  assert.equal(chats.length, rounds + 1)
+  assert.doesNotMatch(chats[1].chatInfo, /还可检索|上限|剩余/)
+  assert.match(chats.at(-2).chatInfo, /即将达到上限/)
+  if (width === 3) {
+    assert.match(chats.at(-2).chatInfo, /最多提交 2 个查询/)
+    assert.doesNotMatch(chats.at(-1).messages.at(-1).content, /检索7-2/)
+  }
+  assert.match(chats.at(-1).chatInfo, /检索已结束/)
+  assert.ok(!chats.at(-1).messages.some(m => m.role === 'system'))
+  assert.match(fields.status.textContent, /条资料并作答/)
+}
+calls = []
+fields.question.value = '检索时停止'
+const stopRoute = router(() => SEARCH_TURN)
+context.fetch = async (url, options) => {
+  if (!String(url).includes('tavily')) return stopRoute(url, options)
+  fields.stop.onclick()
+  options.signal.throwIfAborted()
+}
+await submit()
+assert.equal(chatCalls(calls).length, 1)
+assert.match(fields.status.textContent, /已停止/)
 
 // maxToken 不再由用户设定，改用 /base-config/detail 的站点配置
 context.fetch = async (url, options={}) => {
@@ -820,6 +944,16 @@ assert.equal((await ask({type:'ui:open-tab'})).ok, false, '面板按钮不再依
   assert.deepEqual([...withSearch.messages].map(m => m.role), ['user','assistant','user','assistant'])
   assert.ok(!JSON.stringify(withSearch.messages).includes('web_search 返回以下资料'), '11k 资料不会被还原进上下文')
   assert.ok(!JSON.stringify(withSearch.messages).includes('<search>'), '检索请求本身也不进上下文')
+  const chain = historyTurns([
+    {question:'原问题', answer:'<search>{"queries":["第一步"]}</search>'},
+    {question:searchApi.materialsBlock([], '原问题', 0, 2), answer:preface + '<search>{"queries":["第二步"]}</search>'},
+    {question:searchApi.materialsBlock([{url:'https://a', title:'甲'}], '原问题', 0, 1), answer:'<search>{"queries":["第三步"]}</search>'},
+    {question:searchApi.materialsBlock([{url:'https://b', title:'乙'}], '原问题', 1), answer:'综合答案'},
+  ])
+  assert.equal(chain.turns.length, 1)
+  assert.deepEqual([...chain.turns[0].search], ['第一步','第二步','第三步'])
+  assert.deepEqual([...chain.turns[0].sources].map(r => r.num), [1,2])
+  assert.deepEqual([...chain.messages].map(m => m.content), ['原问题','综合答案'])
   // 只有 <search> 行、没有后续资料行（用户中途停掉）时，不要留下半截 assistant 消息
   const dangling = historyTurns([{question:'问', answer:'<search>{"queries":["甲乙"]}</search>', createTime:'2026-12-14 23:02:00'}])
   assert.deepEqual([...dangling.messages].map(m => m.role), ['user'])

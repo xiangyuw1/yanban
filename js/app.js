@@ -176,7 +176,7 @@ async function restore() {
   }
 }
 
-async function search(engine, key, query) {
+async function search(engine, key, query, signal) {
   const headers = {'Content-Type':'application/json'}
   let url, options
   if (engine === 'Brave') {
@@ -190,7 +190,7 @@ async function search(engine, key, query) {
     const params = exa ? {query,numResults:5,contents:{text:{maxCharacters:1200}}} : {query,max_results:5}
     options = {method:'POST', headers, body:JSON.stringify(params)}
   }
-  const response = await fetch(url,{...options,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(30000)})
+  const response = await fetch(url,{...options,credentials:'omit',redirect:'error',signal:AbortSignal.any([signal, AbortSignal.timeout(30000)])})
   if (!response.ok) throw Error('搜索失败 HTTP ' + response.status + '，请检查密钥、配额和网络。')
   const data = await response.json()
   return (data.web?.results || data.results || []).filter(r=>/^https?:\/\//i.test(r.url)).slice(0,5)
@@ -369,7 +369,8 @@ function renderTurn(query) {
   }
   let text = '', thought = '', rows = []
   function paint() {
-    const merged = mergeSources(rows)
+    // 已发给模型的外部来源编号不能因后续批次重新排序。
+    const merged = dedupeSources([...rows.filter(r => r.from === '外部'), ...mergeSources(rows.filter(r => r.from !== '外部'))])
     links.hidden = !merged.length
     links.replaceChildren()
     merged.forEach((row, i) => {
@@ -385,6 +386,11 @@ function renderTurn(query) {
   }
   const card = {
     text: () => text,
+    clearReply() {
+      text = ''
+      clearTimeout(timer)
+      renderReply()
+    },
     content(chunk) {
       text += chunk
       if (!timer) timer = setTimeout(renderReply, 60)
@@ -432,14 +438,35 @@ function renderSourceLinks(rows) {
 }
 
 // 流式回调：开头几十字符先缓冲，判断模型是不是在请求检索；正文照旧增量渲染
-function streamHandlers(turn) {
+function streamHandlers(turn, agentic) {
   let head = '', pending = null
+  let candidate = null
   const handlers = {
     content(chunk) {
+      if (!agentic) return turn.content(chunk)
+      // 前言可能已经流式显示。先扣住标签，确认是命令后再撤下前言。
+      if (candidate !== null) {
+        candidate += chunk
+        if (candidate.length <= 1800) return
+        turn.content(candidate)
+        candidate = null
+        return
+      }
       if (pending !== null) {
         pending += chunk
         if (/<\/search>/i.test(pending) || pending.length > 1500) throw new SearchCall(pending)
         return
+      }
+      if (turn.text().length <= SEARCH_PREFACE_LIMIT && chunk.includes('<')) {
+        const buffer = (head || '') + chunk
+        const start = buffer.indexOf('<')
+        const prefix = buffer.slice(start, start + '<search>'.length).toLowerCase()
+        if ('<search>'.startsWith(prefix) &&
+            searchPreface(turn.text() + buffer.slice(0, start))) {
+          candidate = buffer
+          head = null
+          return
+        }
       }
       if (head === null) return turn.content(chunk)
       head += chunk
@@ -462,6 +489,14 @@ function streamHandlers(turn) {
     },
     // 流结束但既没闭合标签也没转正文：按检索请求收尾
     flush() {
+      if (candidate !== null) {
+        const tag = prefacedSearch(turn.text() + candidate)
+        if (tag) {
+          turn.clearReply()
+          throw new SearchCall(tag)
+        }
+        turn.content(candidate)
+      }
       if (pending !== null) throw new SearchCall(pending)
       if (head) { turn.content(head); head = null }
     },
@@ -479,30 +514,35 @@ async function chat(aiType, question, style) {
   const agentic = $('online').checked && !!key
   if (agentic) rememberKey()
   let files = {}
-  const payloadFor = (extra, finalText, withPrompt) => {
+  const exchanges = []
+  let remaining = agentic ? MAX_SEARCH_ROUNDS : 0
+  const payloadFor = (extra, finalText) => {
     const payload = {chatInfo: finalText, messages: [...historyMessages, ...extra], type:'3', stream:true,
       aiType, aiSecType:'1', promptTokens:0, chatGroupId: groupId,
       rootAiType: info.root || (/^(gpt|o3|o4-mini)/i.test(aiType) ? 'azure' : 'xinference'), maxToken: config.maxTokens}
-    if (withPrompt) Object.assign(payload, files)
+    if (!exchanges.length) Object.assign(payload, files)
     else if (files.fileIds) payload.fileIds = files.fileIds
     if (info.think && $('think').checked) payload.thinking = true
     if ($('native').checked) payload.netGo = true
-    const system = systemText(agentic && withPrompt, style)
+    const system = systemText(remaining > 0, style)
     if (system) payload.messages = [{role:'system', content: system}, ...payload.messages]
     return payload
   }
   const names = attachments.names()
   const turn = renderTurn(names ? question + ' 📎 ' + names : question)
-  const ask = async (extra, finalText, withPrompt) => {
+  const ask = async (extra, finalText) => {
     const response = await request('chat/start/chat', readToken(), {
-      method:'POST', body:JSON.stringify(payloadFor(extra, finalText, withPrompt)), signal: controller.signal,
+      method:'POST', body:JSON.stringify(payloadFor(extra, finalText)), signal: controller.signal,
     })
-    const handlers = streamHandlers(turn)
+    const handlers = streamHandlers(turn, agentic)
     const reason = await streamReply(response, handlers)
     handlers.flush()
     return reason
   }
-  let round = null, materials = null, usedRows = 0, searchedRows = []
+  let emptyRounds = 0
+  const searched = new Set()
+  const sources = []
+  const {signal} = controller
   const trace = $('materials').value
   try {
     if (names) {
@@ -510,40 +550,60 @@ async function chat(aiType, question, style) {
       say('等待 GenAI 回复…')
     }
     const message = userMessage(chatInfo, files.imageUrls)
-    let reason
-    try {
-      reason = await ask([], chatInfo, true)
-    } catch (error) {
-      if (!(error instanceof SearchCall)) throw error
-      round = parseSearchRequest(error.raw)
-      if (!round) throw Error('模型返回的检索请求解析不出来：' + error.raw.slice(0, 80))
-      say('模型要求检索：' + round.queries.join(' / '))
-      const rows = await runWebSearch($('engine').value, key, round.queries, search)
-      usedRows = rows.length
-      searchedRows = rows
-      turn.sources(rows)
-      renderSourceLinks(rows)
-      materials = materialsBlock(rows, question)
-      $('draft').value = [chatInfo, '<search>' + JSON.stringify({queries: round.queries}) + '</search>', materials].join('\n\n')
-      controller = new AbortController()
-      say('正在带资料重新生成…')
-      // 第二轮不再给检索协议，避免反复检索
-      reason = await ask([message,
-        {role:'assistant', content:'<search>' + JSON.stringify({queries: round.queries}) + '</search>'}], materials, false)
+    let reason, input = chatInfo
+    const extra = []
+    while (true) {
+      signal.throwIfAborted()
+      try {
+        reason = await ask(extra, input)
+        break
+      } catch (error) {
+        if (!(error instanceof SearchCall)) throw error
+        signal.throwIfAborted()
+        if (!remaining) throw Error('检索已结束，但模型仍请求检索，未返回正文。')
+        const call = parseSearchRequest(error.raw)
+        if (!call) throw Error('模型返回的检索请求解析不出来：' + error.raw.slice(0, 80))
+        const queries = call.queries.filter(query => {
+          const normalized = query.toLowerCase().replace(/\s+/g, ' ')
+          if (searched.size >= MAX_SEARCH_QUERIES || searched.has(normalized)) return false
+          searched.add(normalized)
+          return true
+        })
+        const offset = sources.length
+        if (queries.length) say(`第 ${exchanges.length + 1} 轮检索：` + queries.join(' / '))
+        const batch = await runWebSearch($('engine').value, key, queries,
+          (engine, key, query) => search(engine, key, query, signal))
+        signal.throwIfAborted()
+        const rows = dedupeSources([...sources, ...batch]).slice(offset)
+        // 整批重复不调用外部服务，允许模型换词重试一次。
+        emptyRounds = rows.length ? 0 : emptyRounds + 1
+        const queriesLeft = MAX_SEARCH_QUERIES - searched.size
+        remaining = emptyRounds >= 2 || !queriesLeft ? 0 : remaining - 1
+        sources.push(...rows)
+        turn.sources(rows)
+        renderSourceLinks(rows)
+        const tag = '<search>' + JSON.stringify({queries: queries.length ? queries : call.queries}) + '</search>'
+        extra.push(exchanges.length ? {role:'user', content:input} : message, {role:'assistant', content:tag})
+        input = materialsBlock(rows, question, offset, remaining, queriesLeft)
+        exchanges.push({tag, rows, queries, offset, materials:input})
+        $('draft').value += '\n\n' + tag + '\n\n' + input
+        say(remaining ? '模型正在核对资料…' : '正在综合资料作答…')
+      }
     }
+    signal.throwIfAborted()
     if (!turn.text()) throw Error('模型未返回正文。')
-    // 历史默认只留「问题 + 回答」；留痕方式由「检索留痕」下拉决定（不留 / 薄记录 / 全文）
     historyMessages.push(message)
-    if (round && trace) {
-      const tag = '<search>' + JSON.stringify({ queries: round.queries }) + '</search>'
-      historyMessages.push({role:'assistant', content: tag},
-        {role:'user', content: trace === 'full' ? materials : materialsStub(searchedRows, round.queries)})
+    if (trace) {
+      for (const {tag, rows, queries, offset, materials} of exchanges) {
+        historyMessages.push({role:'assistant', content:tag},
+          {role:'user', content:trace === 'full' ? materials : materialsStub(rows, queries, offset)})
+      }
     }
     historyMessages.push({role:'assistant', content: turn.text()})
     attachments.commit()
     $('question').value = ''
     if (reason === 'length') say('已达到长度限制。')
-    else if (round) say(`已按模型要求检索 ${usedRows} 条资料并作答（留痕：${TRACE_MODES[trace] || trace}）。`)
+    else if (exchanges.length) say(`已按模型要求检索 ${sources.length} 条资料并作答（留痕：${TRACE_MODES[trace] || trace}）。`)
     else say('')
   } catch(error) {
     turn.fail()
