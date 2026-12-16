@@ -63,6 +63,7 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
 
 if (!extension) setCred('请在此填写校方授权的 API 访问令牌。')
 $('question').onkeydown = event => {
+  if (typeof attachments !== 'undefined' && attachments.handleKey(event)) return
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
   event.preventDefault()
   if (!$('build').disabled) $('compose').requestSubmit()
@@ -321,7 +322,8 @@ let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
 function busy(active) {
-  for (const id of ['build','attach','picker','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
+  if (active) attachments.closeMenu()
+  for (const id of ['build','attach','reattach','picker','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
     $(id).disabled = active
   $("sessionList").inert = active
   if (!active) syncThink()
@@ -667,6 +669,7 @@ function showHistory(open) {
 $('historyBtn').onclick = () => showHistory($('historyBtn').ariaExpanded !== 'true')
 $('shade').onclick = () => showHistory(false)
 document.onkeydown = event => {
+  if (event.key === 'Escape' && attachments.closeMenu()) return
   if (event.key === 'Escape' && !$('drawer').hidden) showHistory(false)
 }
 $('reload').onclick = () => loadSessions(true)

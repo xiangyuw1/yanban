@@ -1090,8 +1090,61 @@ assert.doesNotMatch(mathReply('`$x$`\n\n```\n\\[a+b\\]\n```'), /class="katex"/)
   assert.equal(uploads.length,3)
   assert.equal(payload().messages.find(m=>m.role==='user').content[1].image_url.url,photo)
   assert.deepEqual(payload().fileIds,['doc1','doc2'])
+
+  // 第二轮起：点 × 移除文档，在不引用附件的语境下对话
+  assert.equal(fields.reattach.hidden, false, '有已上传附件时显示「＠ 引用附件」按钮')
+  fields.attachments.appended[0].onclick()
+  fields.attachments.appended[0].onclick()
+  assert.equal(fields.attachments.appended.length, 0, '点 × 后当前轮不再引用附件')
+  fields.question.value = '不带附件的一轮'
+  await submit()
+  assert.equal(payload().fileIds, undefined, '移除后本轮请求不携带 fileIds')
+  assert.equal(uploads.length, 3)
+
+  // 第 n 轮：输入邮箱不误触 @ 菜单；输入 @关键词 弹出复选框，回车加入引用且清掉 @ 触发词
+  fields.question.value = '发信给 user@shanghaitech.edu.cn'
+  fields.question.oninput()
+  assert.equal(fields.attachMenu.hidden, true, '邮箱地址中的 @ 不弹出附件菜单')
+
+  fields.question.value = '对比结论 @pap'
+  fields.question.oninput()
+  assert.equal(fields.attachMenu.hidden, false, '输入 @关键词 弹出已传附件复选框')
+  const filteredRows = fields.attachMenu.appended.filter(el => el.className?.startsWith('attach-row'))
+  assert.equal(filteredRows.length, 1, '按文件名过滤出 paper.pdf')
+  assert.equal(filteredRows[0].appended.find(el => el.textContent === 'paper.pdf')?.textContent, 'paper.pdf')
+  let prevented = false
+  fields.question.onkeydown({key:'Enter', preventDefault(){ prevented = true }})
+  assert.equal(prevented, true, '菜单打开时回车先选中附件而不直接发送')
+  assert.equal(fields.attachMenu.hidden, true, '回车选中后收起菜单')
+  assert.equal(fields.question.value, '对比结论 ', '自动剥掉输入框里的 @pap 触发词')
+  assert.equal(fields.attachments.appended.length, 1, 'paper.pdf 重新回到引用栏')
+
+  // 同时支持点击「＠ 引用附件」按钮勾选多个历史附件（含跨轮复用 ID 不重复上传）
+  fields.reattach.onclick()
+  assert.equal(fields.attachMenu.hidden, false)
+  const allRows = fields.attachMenu.appended.filter(el => el.className?.startsWith('attach-row'))
+  assert.equal(allRows.length, 3, '列出本会话上传过的全部附件（demo.py、paper.pdf、photo.png）')
+  assert.equal(allRows[1].appended[0].checked, true, '已引用的 paper.pdf 呈勾选状态')
+  assert.equal(allRows[0].appended[0].checked, false, '未引用的 demo.py 未勾选')
+  allRows[0].appended[0].checked = true
+  allRows[0].appended[0].onchange()
+  assert.equal(fields.attachments.appended.length, 2, '勾选复选框后 demo.py 也加入引用')
+  let submitted = false
+  fields.compose.requestSubmit = () => { submitted = true }
+  fields.question.onkeydown({key:'Enter', preventDefault(){}})
+  assert.equal(submitted, true, '鼠标勾选后按回车直接触发发送，不会误取消第一项勾选')
+  assert.equal(fields.attachments.appended.length, 2)
+  assert.equal(fields.attachMenu.hidden, true)
+
+  fields.question.value = '再次引用两份文档作答'
+  await submit()
+  assert.equal(uploads.length, 3, '再次引用同一会话附件直接复用服务端 fileId，不重复上传')
+  assert.deepEqual(payload().fileIds, ['doc2','doc1'])
+
   fields.reset.onclick()
   assert.equal(fields.attachments.appended.length,0)
+  assert.equal(fields.reattach.hidden, true, '新对话清空已传附件池并隐藏按钮')
+  assert.equal(fields.attachMenu.hidden, true)
 }
 
 // ---------- 打开面板自动加载模型列表 ----------

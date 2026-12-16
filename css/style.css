@@ -78,7 +78,7 @@ main { width:min(760px,93%); margin:auto; flex:1; min-height:0; display:flex; fl
 #thread:not(:empty) + .dock h1 { display:none }
 h1 { text-align:center; font-size:clamp(24px,4vw,32px); margin:0 0 28px }
 h1 i { display:block; font-size:52px; margin-bottom:12px }
-form { padding:16px; background:var(--surface); border:1px solid var(--line); border-radius:22px; box-shadow:var(--shadow-sm) }
+form { position:relative; padding:16px; background:var(--surface); border:1px solid var(--line); border-radius:22px; box-shadow:var(--shadow-sm) }
 form:focus-within { border-color:var(--border-focus) }
 #question { outline:none; field-sizing:content; min-height:64px; max-height:24dvh }
 footer { font-size:13px; gap:8px; margin-top:10px }
@@ -213,7 +213,22 @@ article > strong { scroll-margin-top:20px }
 #attachments { display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto }
 #attachments button { display:flex; align-items:center; gap:6px; max-width:100%; padding:5px 9px; background:var(--tint); color:var(--green); font-size:13px }
 #attachments span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-#attachments img { width:32px; height:32px; object-fit:cover; border-radius:5px }
+#attachments img, .attach-row img { width:28px; height:28px; object-fit:cover; border-radius:5px; flex:none }
+#attachMenu {
+  position:absolute; left:12px; bottom:calc(100% + 8px); z-index:4;
+  width:min(360px,calc(100% - 24px)); max-height:230px; overflow:auto; scrollbar-width:thin;
+  padding:6px; background:var(--surface-raised); border:1px solid var(--line);
+  border-radius:14px; box-shadow:var(--shadow-md);
+}
+.attach-head { padding:5px 8px; font-size:12px; color:var(--muted) }
+.attach-row {
+  display:flex; align-items:center; gap:8px; padding:7px 9px; border-radius:9px; font-size:13px;
+}
+.attach-row:is(:hover,.active) { background:var(--hover) }
+.attach-row:has(:checked) { color:var(--green) }
+.attach-row input { margin:0; flex:none }
+.attach-row span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.attach-row small { color:var(--muted); font-size:12px; flex:none }
 
 /* 保留原生选择、键盘导航和弹层定位。 */
 select:hover:not(:disabled), select:open { border-color:var(--border-focus); color:var(--green) }
