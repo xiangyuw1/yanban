@@ -16,7 +16,7 @@ function fakeStorage(map) {
   return { get length(){ return Object.keys(map).length }, key: i => Object.keys(map)[i] ?? null,
     getItem: k => (k in map ? map[k] : null) }
 }
-const PANEL = ['token.js','genai.js','search.js','history.js','attachments.js','app.js'].map(f => readFileSync('js/' + f,'utf8')).join('\n')
+const PANEL = ['theme.js','token.js','genai.js','search.js','history.js','attachments.js','app.js'].map(f => readFileSync('js/' + f,'utf8')).join('\n')
 const jwt = (exp, username) => 'eyJhbGciOiJIUzI1NiJ9.' +
   Buffer.from(JSON.stringify({exp, username})).toString('base64url') + '.sIg_xxxx'
 const modelRecords = [
@@ -1154,3 +1154,71 @@ assert.equal(cold.p.get('status').textContent, '', '未登录也不抢着报错�
 cold.p.get('access').value = 'fixture'
 await cold.p.get('refresh').onclick()
 assert.equal(cold.calls(), 1, '手工点「加载模型」照旧')
+
+// ---------- 深色模式：跟随系统自动切换、手动覆盖、独立页面跨页同步与清除 ----------
+{
+  const bag = webBag()
+  let systemDark = false
+  const mediaListeners = []
+  const root = {dataset:{}}
+  const p = panel()
+  const env = {
+    ...bag.env,
+    matchMedia: query => ({
+      get matches(){ return query.includes('dark') ? systemDark : false },
+      addEventListener: (type, fn) => { if (type === 'change') mediaListeners.push(fn) },
+    }),
+    document:{documentElement: root, getElementById: p.get, createElement: () => stub()},
+    AbortSignal, AbortController, TextDecoderStream, setTimeout, URL,
+    Option: class {constructor(t,v){this.text=t;this.value=v}},
+    fetch: async () => ({ok:true, json: modelJson}),
+  }
+  runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), env)
+  runInNewContext(PANEL, env)
+
+  assert.equal(root.dataset.theme, 'auto', '默认跟随系统')
+  assert.equal(p.get('theme').value, 'auto')
+  assert.match(p.get('themeBtn').ariaLabel, /跟随系统（当前浅色）/)
+  assert.equal(bag.local['yanban.theme'], undefined, '默认不写入额外覆盖项')
+
+  // 系统切到深色时自动更新提示，保持 auto
+  systemDark = true
+  for (const fn of mediaListeners) fn()
+  assert.equal(root.dataset.theme, 'auto')
+  assert.match(p.get('themeBtn').ariaLabel, /跟随系统（当前深色）/)
+
+  // 系统为深色时，首击顶栏图标立刻切到浅色，再点切深色，第三次回到跟随系统
+  p.get('themeBtn').onclick()
+  assert.equal(root.dataset.theme, 'light')
+  assert.equal(p.get('theme').value, 'light')
+  assert.equal(bag.local['yanban.theme'], 'light')
+  p.get('themeBtn').onclick()
+  assert.equal(root.dataset.theme, 'dark')
+  assert.equal(bag.local['yanban.theme'], 'dark')
+  p.get('themeBtn').onclick()
+  assert.equal(root.dataset.theme, 'auto')
+  assert.equal(bag.local['yanban.theme'], undefined, '回到跟随系统时清理覆盖值')
+
+  // 系统为浅色时，首击顶栏图标立刻切到深色
+  systemDark = false
+  for (const fn of mediaListeners) fn()
+  p.get('themeBtn').onclick()
+  assert.equal(root.dataset.theme, 'dark')
+  assert.equal(p.get('theme').value, 'dark')
+
+  // 设置面板下拉框直接切换，且独立页面通过 storage 事件实时同步
+  p.get('theme').value = 'light'
+  p.get('theme').onchange()
+  assert.equal(root.dataset.theme, 'light')
+  assert.equal(bag.local['yanban.theme'], 'light')
+  bag.local['yanban.theme'] = 'dark'
+  bag.listeners.storage({key: 'yanban.theme'})
+  assert.equal(root.dataset.theme, 'dark', '侧栏与独立标签页跨页同步主题')
+  assert.equal(p.get('theme').value, 'dark')
+
+  // 清除本机数据时一并恢复默认跟随系统
+  await p.get('wipe').onclick()
+  assert.equal(root.dataset.theme, 'auto')
+  assert.equal(bag.local['yanban.theme'], undefined)
+}
