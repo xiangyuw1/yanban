@@ -52,8 +52,12 @@
       target = {scrollTop:thread.scrollTop}
       highlight(button)
       prompt.getAnimations().forEach(animation => animation.cancel())
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-        prompt.animate([{background:'#a7ddc6'}, {background:'#e1f2ea'}], 850)
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const styles = getComputedStyle(document.documentElement)
+        const flash = styles.getPropertyValue('--flash').trim() || '#a7ddc6'
+        const tint = styles.getPropertyValue('--tint').trim() || '#e1f2ea'
+        prompt.animate([{background:flash}, {background:tint}], 850)
+      }
     }
     nav.append(button)
   }

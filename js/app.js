@@ -73,6 +73,44 @@ $('fill').hidden = $('pop').hidden = !extension
 $('login').hidden = $('forget').hidden = $('wipe').hidden = !extension
 $('online').onchange = () => { if ($('online').checked) $('settings').open = true }
 
+let currentTheme = readStoredTheme()
+function syncThemeUI(mode = currentTheme) {
+  currentTheme = setRootTheme(mode)
+  $('theme').value = currentTheme
+  const actual = resolvedTheme(currentTheme)
+  const detail = currentTheme === 'auto' ? `（当前${THEMES[actual]}）` : ''
+  const label = '外观：' + THEMES[currentTheme] + detail
+  $('themeBtn').ariaLabel = label
+  $('themeBtn').title = label + '，点击切换'
+}
+function applyTheme(mode) {
+  const valid = mode === 'light' || mode === 'dark' ? mode : 'auto'
+  try {
+    if (valid === 'auto') localStorage.removeItem(THEME_KEY)
+    else localStorage.setItem(THEME_KEY, valid)
+  } catch {}
+  syncThemeUI(valid)
+}
+function nextTheme(mode = currentTheme) {
+  const order = systemPrefersDark() ? ['auto', 'light', 'dark'] : ['auto', 'dark', 'light']
+  return order[(order.indexOf(mode) + 1) % order.length]
+}
+$('theme').onchange = () => {
+  applyTheme($('theme').value)
+  say('外观已切换为「' + THEMES[currentTheme] + '」。')
+}
+$('themeBtn').onclick = () => {
+  applyTheme(nextTheme())
+  say('外观已切换为「' + THEMES[currentTheme] + '」。')
+}
+if (typeof matchMedia === 'function')
+  matchMedia('(prefers-color-scheme: dark)')?.addEventListener?.('change', () => syncThemeUI(currentTheme))
+if (typeof addEventListener === 'function')
+  addEventListener('storage', event => {
+    if (!event || !event.key || event.key === THEME_KEY) syncThemeUI(readStoredTheme())
+  })
+syncThemeUI(currentTheme)
+
 function keyNote(engine, remembered) {
   $('keynote').textContent = remembered
     ? `已记住 ${engine} 密钥到本机，重启浏览器后自动回填。`
@@ -143,6 +181,7 @@ async function openPageTab() {
 $('wipe').onclick = async () => {
   await Promise.all([dropCredential(), send({type:'search-key:clear'})])
   scrubDisk()
+  applyTheme('auto')
   keyNote($('engine').value, false)
   held = null
   $('key').value = ''

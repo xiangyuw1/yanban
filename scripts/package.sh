@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # 只打包扩展需要的文件。每次从空归档开始，避免残留上次发布的文件。
 files=(
   manifest.json index.html background.js css/style.css
-  js/{app,attachments,genai,history,search,token,turn-nav}.js
+  js/{app,attachments,genai,history,search,theme,token,turn-nav}.js
   vendor/markdown-it/{markdown-it.min.js,markdown-it.LICENSE}
   vendor/katex/{katex.min.js,katex.min.css,LICENSE}
   vendor/katex/fonts/KaTeX_*.woff2
