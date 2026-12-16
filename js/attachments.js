@@ -252,11 +252,11 @@ function attachmentPicker() {
     add(event.dataTransfer.files)
   }
 
-  async function upload(token, group, model, signal) {
+  async function upload(token, group, model, signal, source = items) {
     const params = new URLSearchParams({chatGroupId:group, aiType:model})
     const fileIds = [], imageUrls = []
     let root, width, height
-    for (const item of items) {
+    for (const item of source) {
       const {file, image, name} = item
       if (item.group !== group || item.model !== model || !item.id) {
         say('正在上传 ' + file.name + '…')
@@ -297,6 +297,7 @@ function attachmentPicker() {
 
   return {
     upload, pending:() => items.some(i => !i.sent),
+    snapshot:() => [...items],
     names:() => items.map(i => i.file.name).join('、'),
     clear, closeMenu, handleKey,
     commit() {

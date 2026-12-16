@@ -1275,3 +1275,139 @@ assert.equal(cold.calls(), 1, '手工点「加载模型」照旧')
   assert.equal(root.dataset.theme, 'auto')
   assert.equal(bag.local['yanban.theme'], undefined)
 }
+
+// ---------- 提问与回答下方操作栏：复制、行内修改重发、失败恢复与跨轮回退重试 ----------
+{
+  const bag = webBag()
+  const p = panel()
+  const copied = []
+  const chatBodies = []
+  let uploads = 0
+  let shouldFail = false
+  let answerNo = 0
+  const env = {
+    ...bag.env,
+    navigator:{clipboard:{writeText: async text => { copied.push(text) }}},
+    FormData, URLSearchParams,
+    document:{getElementById: p.get, createElement: () => stub()},
+    AbortSignal, AbortController, TextDecoderStream, setTimeout, clearTimeout, URL,
+    Option: class {constructor(t,v){this.text=t;this.value=v}},
+    fetch: async (url, options = {}) => {
+      const u = String(url)
+      if (u.includes('/upload')) {
+        uploads++
+        return Response.json({success:true, result:{fileId:'doc' + uploads}})
+      }
+      if (u.includes('getByChatGroupId')) {
+        return Response.json({success:true, result:[
+          {chatGroupId:'g-hist', question:'历史第一问', answer:'历史答一', aiType:'deepseek-chat', createTime:'2026-12-16 09:00:01'},
+          {chatGroupId:'g-hist', question:'历史第二问', answer:'历史答二', aiType:'deepseek-chat', createTime:'2026-12-16 09:00:05'},
+        ]})
+      }
+      if (u.includes('listByContentGroup')) {
+        return Response.json({success:true, result:{total:1, records:[{chatGroupId:'g-hist', question:'历史第一问', createTime:'2026-12-16 09:00:01'}]}})
+      }
+      if (u.includes('chat/start/chat')) {
+        const parsedBody = JSON.parse(options.body)
+        chatBodies.push(parsedBody)
+        if (shouldFail) return {ok:false, status:502}
+        answerNo++
+        return new Response(frame(`# 回复 ${answerNo}\n\n**正文 ${answerNo}**`))
+      }
+      return Response.json({results:[{url:'https://ref.example/' + answerNo, title:'参考', content:'片段'}]})
+    },
+  }
+  runInNewContext(readFileSync('vendor/katex/katex.min.js','utf8'), env)
+  runInNewContext(readFileSync('vendor/markdown-it/markdown-it.min.js','utf8'), env)
+  runInNewContext(PANEL, env)
+
+  p.get('access').value = 'fixture'
+  p.get('online').checked = false
+  p.get('picker').files = [new File(['pdf'], 'notes.pdf')]
+  p.get('picker').onchange()
+  p.get('question').value = '第一轮带附件提问'
+  await p.get('compose').onsubmit({preventDefault(){}})
+
+  assert.equal(p.get('thread').appended.length, 1)
+  const turn1 = p.get('thread').appended[0]
+  assert.match(turn1.appended[0].textContent, /^第一轮带附件提问 📎 notes\.pdf$/, '首子节点保持提问气泡，兼容右侧提问导航')
+  const promptBar1 = turn1.appended.find(el => el.className === 'prompt-actions')
+  const replyBar1 = turn1.appended.find(el => el.className === 'reply-actions')
+  assert.ok(promptBar1 && replyBar1)
+  assert.equal(replyBar1.hidden, false)
+
+  // 复制提问（不含 📎 后缀）与复制回答（保留 Markdown 原文）
+  await promptBar1.appended[0].onclick()
+  assert.equal(copied.at(-1), '第一轮带附件提问', '复制提问只取原始问题文本')
+  assert.equal(promptBar1.appended[0].textContent, '已复制')
+  await replyBar1.appended[0].onclick()
+  assert.equal(copied.at(-1), '# 回复 1\n\n**正文 1**', '复制回答保留 Markdown 源码')
+
+  // 移除当前底栏附件后进行第二、三轮对话
+  p.get('attachments').appended[0].onclick()
+  p.get('question').value = '第二轮提问'
+  await p.get('compose').onsubmit({preventDefault(){}})
+  p.get('question').value = '第三轮提问'
+  await p.get('compose').onsubmit({preventDefault(){}})
+  assert.equal(p.get('thread').appended.length, 3)
+
+  // 对第三轮点「重试」：不清空底栏正在草拟的输入，不重复堆叠历史
+  p.get('question').value = '尚未发送的草稿'
+  const turn3 = p.get('thread').appended[2]
+  await turn3.appended.find(el => el.className === 'reply-actions').appended[1].onclick()
+  assert.equal(p.get('question').value, '尚未发送的草稿', '重试旧轮次不覆盖底部输入框草稿')
+  assert.equal(p.get('thread').appended.length, 3, '重试原地替换该轮卡片')
+  assert.equal(chatBodies.at(-1).chatInfo, '第三轮提问')
+  assert.deepEqual(chatBodies.at(-1).messages.map(m => m.content), [
+    '第一轮带附件提问', '# 回复 1\n\n**正文 1**',
+    '第二轮提问', '# 回复 2\n\n**正文 2**',
+  ], '重试时回退原第三轮上下文，不残留旧回答')
+
+  // 失败轮次：隐藏空复制按钮，保留「重试」支持一键恢复
+  p.get('question').value = '第四轮遇到故障'
+  shouldFail = true
+  await p.get('compose').onsubmit({preventDefault(){}})
+  const failedTurn = p.get('thread').appended[3]
+  assert.equal(failedTurn.appended.find(el => el.className === 'turn-fail').hidden, false)
+  const failedReplyBar = failedTurn.appended.find(el => el.className === 'reply-actions')
+  assert.equal(failedReplyBar.hidden, false)
+  assert.equal(failedReplyBar.appended[0].hidden, true, '无正文时隐藏回答复制按钮')
+  shouldFail = false
+  await failedReplyBar.appended[1].onclick()
+  assert.equal(p.get('thread').appended.length, 4)
+  assert.equal(p.get('thread').appended[3].appended.find(el => el.className === 'turn-fail').hidden, true)
+  assert.equal(p.get('thread').appended[3].appended.find(el => el.className === 'reply-actions').appended[0].hidden, false)
+
+  // 对第一轮点「修改」：先 Esc 取消不破坏会话，再编辑提交，自动裁剪后续轮次并保留第一轮附件
+  const editBtn1 = turn1.appended.find(el => el.className === 'prompt-actions').appended[1]
+  editBtn1.onclick()
+  const editBox1 = turn1.appended.find(el => el.className === 'prompt-edit')
+  assert.equal(editBox1.hidden, false)
+  const editInput1 = editBox1.appended[0]
+  assert.equal(editInput1.value, '第一轮带附件提问')
+  editInput1.onkeydown({key:'Escape', preventDefault(){}})
+  assert.equal(editBox1.hidden, true, '按 Esc 取消编辑')
+  assert.equal(p.get('thread').appended.length, 4, '取消编辑不裁剪后续轮次')
+
+  editBtn1.onclick()
+  editInput1.value = '第一轮修改后的提问'
+  await editInput1.onkeydown({key:'Enter', preventDefault(){}})
+  assert.equal(p.get('thread').appended.length, 1, '提交修改后裁剪该轮及后续所有旧轮次')
+  assert.equal(chatBodies.at(-1).chatInfo, '第一轮修改后的提问')
+  assert.deepEqual(chatBodies.at(-1).messages, [], '回退到第一轮起点，上下文清零')
+  assert.deepEqual(chatBodies.at(-1).fileIds, ['doc1'], '修改重发仍保留该轮原有附件且不重复上传')
+  assert.equal(uploads, 1)
+
+  // 从历史侧栏恢复的会话同样支持按轮次修改/重试并准确截断上下文
+  await p.get('historyBtn').onclick()
+  await new Promise(r => setImmediate(r))
+  await p.get('sessionList').appended[0].appended[0].onclick()
+  await new Promise(r => setImmediate(r))
+  assert.equal(p.get('thread').appended.length, 2)
+  const histTurn2 = p.get('thread').appended[1]
+  await histTurn2.appended.find(el => el.className === 'reply-actions').appended[1].onclick()
+  assert.equal(p.get('thread').appended.length, 2)
+  assert.equal(chatBodies.at(-1).chatGroupId, 'g-hist')
+  assert.equal(chatBodies.at(-1).chatInfo, '历史第二问')
+  assert.deepEqual(chatBodies.at(-1).messages.map(m => m.content), ['历史第一问', '历史答一'])
+}

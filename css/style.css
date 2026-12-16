@@ -93,10 +93,32 @@ footer input { vertical-align:middle; margin:0 3px 2px 0 }
 #status { min-height:22px; margin:6px 0; text-align:center }
 article { overflow-wrap:anywhere; margin:28px 0 }
 article > strong {
-  display:block; width:fit-content; max-width:85%; margin:0 0 24px auto;
+  display:block; width:fit-content; max-width:85%; margin:0 0 4px auto;
   padding:10px 16px; border-radius:18px 18px 4px 18px;
   background:var(--tint); font-weight:400; white-space:pre-wrap;
 }
+article > strong[hidden], .prompt-actions[hidden], .reply-actions[hidden] { display:none }
+.prompt-actions, .reply-actions { display:flex; align-items:center; gap:4px }
+.prompt-actions { justify-content:flex-end; margin:0 0 14px }
+.reply-actions { margin-top:8px }
+:is(.prompt-actions, .reply-actions) button {
+  border:0; background:transparent; color:var(--muted); font-size:12.5px; padding:4px 8px; border-radius:8px;
+}
+:is(.prompt-actions, .reply-actions) button:hover:not(:disabled) { color:var(--green); background:var(--hover) }
+:is(.prompt-actions, .reply-actions) button:focus-visible { outline:2px solid var(--green); outline-offset:1px }
+@media (hover:hover) {
+  article:not(:hover):not(:focus-within):not(:last-child) :is(.prompt-actions, .reply-actions) { opacity:.55 }
+}
+.prompt-edit {
+  margin:0 0 18px auto; width:min(100%,620px); padding:12px;
+  background:var(--surface); border:1px solid var(--border-focus); border-radius:16px; box-shadow:var(--shadow-sm);
+}
+.edit-input { outline:none; field-sizing:content; min-height:54px; max-height:24dvh; font-size:15px }
+.edit-foot { display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:8px; font-size:13px }
+.edit-attach { margin-right:auto; color:var(--muted); font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.edit-send { background:var(--build-bg); color:var(--accent-ink); border-color:transparent }
+.edit-send:hover:not(:disabled) { background:var(--green-strong); color:var(--accent-ink) }
+.turn-fail { margin:8px 0 0; color:var(--muted); font-size:13px }
 .reply { font-size:16px; line-height:1.8 }
 .reply :is(h1,h2,h3,h4,h5,h6) { text-align:left; margin:1em 0 .4em; line-height:1.4 }
 .reply h1 { font-size:1.5em }
