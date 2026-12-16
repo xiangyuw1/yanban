@@ -83,9 +83,11 @@ function historyTurns(rows) {
   const turns = []
   for (let i = 0; i < ordered.length; i++) {
     const row = ordered[i]
-    const images = Array.isArray(row.imageUrls) ? row.imageUrls : String(row.imageUrl || '').split(',')
-    const message = userMessage(row.question, images.map(url => String(url).trim()).filter(Boolean))
+    const rawImages = Array.isArray(row.imageUrls) ? row.imageUrls : String(row.imageUrl || '').split(',')
+    const images = rawImages.map(url => String(url).trim()).filter(Boolean)
+    const message = userMessage(row.question, images)
     if (MATERIALS_MARK.test(String(row.question || ''))) continue
+    const msgIndex = messages.length
     let parts = splitThink(row.answer)
     let call = parseSearchRequest(parts.answer)
     if (call) {
@@ -107,7 +109,7 @@ function historyTurns(rows) {
       turns.push({
         group: row.chatGroupId, aiType: last.aiType || row.aiType, time: row.createTime,
         question: row.question || '', answer: parts.answer, think: parts.think,
-        search: [...search], sources,
+        search: [...search], sources, msgIndex, images,
         usage: last.promptTokens ? {promptTokens: last.promptTokens} : null,
       })
       continue
@@ -117,7 +119,7 @@ function historyTurns(rows) {
     turns.push({
       group: row.chatGroupId, aiType: row.aiType, time: row.createTime,
       question: row.question || '', answer: parts.answer, think: parts.think,
-      search: [], sources: historySources(row.netSearchContent),
+      search: [], sources: historySources(row.netSearchContent), msgIndex, images,
       usage: row.promptTokens ? {promptTokens: row.promptTokens} : null,
     })
   }

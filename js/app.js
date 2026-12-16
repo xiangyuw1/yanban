@@ -238,10 +238,35 @@ async function search(engine, key, query, signal) {
 }
 
 const attachments = attachmentPicker()
-$('compose').onsubmit = async event => {
-  event.preventDefault()
+
+function removeChildNode(parent, child) {
+  child.remove?.()
+  if (Array.isArray(parent.appended)) {
+    const idx = parent.appended.indexOf(child)
+    if (idx >= 0) parent.appended.splice(idx, 1)
+  }
+}
+
+async function copyText(value, button, label, doneNote) {
+  if (!value) return
+  try {
+    if (!navigator?.clipboard?.writeText) throw Error()
+    await navigator.clipboard.writeText(value)
+    if (button) {
+      button.textContent = '已复制'
+      setTimeout(() => { button.textContent = label }, 1400)
+    }
+    say(doneNote)
+  } catch {
+    $('draft').value = value
+    $('result').hidden = false
+    $('draft').select?.()
+    say('剪贴板不可用，已放入设置中的请求副本供手动复制。')
+  }
+}
+
+async function submitTurn(query, rerun = null) {
   if ($('build').disabled) return
-  const query = $('question').value.trim() || (attachments.pending() ? '请分析所附文件。' : '')
   const style = STYLE_PRESETS[$('depth').value] ?? $('depth').value
   $('result').hidden = true
   if (!query) return say('请输入问题。')
@@ -249,6 +274,7 @@ $('compose').onsubmit = async event => {
   const model = $('model').value
   if (!token) $('options').open = true
   if (!token) return say(extension ? '请先用校内账号登录，或粘贴访问令牌。' : '请先填写校方授权的 API 访问令牌。')
+  if (rerun?.fromCard) truncateTurnsFrom(rerun.fromCard)
   $('options').open = false
   busy(true)
   $('sources').replaceChildren()
@@ -265,7 +291,7 @@ $('compose').onsubmit = async event => {
     rememberKey()
     $('draft').value = [query, style && `（措辞）${style}`].filter(Boolean).join('\n\n')
     $('result').hidden = false
-    await chat(model, query, style)
+    await chat(model, query, style, rerun)
     if (notice) say(notice)
   } catch(error) {
     const message = error.name === 'AbortError' ? '已停止，本轮未加入上下文。'
@@ -276,6 +302,13 @@ $('compose').onsubmit = async event => {
     }
     say(message)
   } finally { busy(false); $('question').focus() }
+}
+
+$('compose').onsubmit = async event => {
+  event.preventDefault()
+  if ($('build').disabled) return
+  const query = $('question').value.trim() || (attachments.pending() ? '请分析所附文件。' : '')
+  return submitTurn(query)
 }
 
 $('copy').onclick = async () => {
@@ -318,14 +351,25 @@ async function loadConfig(token) {
 }
 
 const historyMessages = []
+const turnCards = []
+let chatBusy = false
 let groupId = newGroupId()
 let sessionRows = [], sessionPage = 1, sessionTotal = 0
 let controller
+function truncateTurnsFrom(card) {
+  const idx = turnCards.indexOf(card)
+  if (idx < 0) return
+  historyMessages.length = card.historyStart
+  for (let i = idx; i < turnCards.length; i++) removeChildNode($('thread'), turnCards[i].element)
+  turnCards.length = idx
+}
 function busy(active) {
+  chatBusy = active
   if (active) attachments.closeMenu()
   for (const id of ['build','attach','reattach','picker','model','access','refresh','reset','question','native','think','online','depth','engine','key','login','forget','remember','forgetKey','pop','wipe','reload','find','more','materials'])
     $(id).disabled = active
   $("sessionList").inert = active
+  for (const card of turnCards) card.setBusy(active)
   if (!active) syncThink()
 }
 async function loadModels(force) {
@@ -367,6 +411,7 @@ function syncThink() {
 $('model').onchange = syncThink
 $('reset').onclick = () => {
   historyMessages.length = 0
+  turnCards.length = 0
   attachments.clear()
   groupId = newGroupId()
   $('thread').replaceChildren()
@@ -378,10 +423,61 @@ $('reset').onclick = () => {
 $('access').onchange = () => { if (historyMessages.length) $('reset').click() }
 $('stop').onclick = () => controller?.abort()
 
-function renderTurn(query) {
+function renderTurn(query, options = {}) {
+  const rawQuestion = options.question ?? query
+  const historyStart = options.historyStart ?? historyMessages.length
+  const attachedNames = options.attachedNames || ''
+  const turnItems = options.turnItems || null
+  let presetFiles = options.presetFiles ? {...options.presetFiles} : {}
+
   const turn = document.createElement('article')
   const title = document.createElement('strong')
   title.textContent = query
+
+  const promptActions = document.createElement('div')
+  promptActions.className = 'prompt-actions'
+  const copyPromptBtn = document.createElement('button')
+  copyPromptBtn.type = 'button'
+  copyPromptBtn.className = 'copy-prompt'
+  copyPromptBtn.textContent = '复制'
+  copyPromptBtn.title = copyPromptBtn.ariaLabel = '复制提问'
+  copyPromptBtn.onclick = () => copyText(rawQuestion, copyPromptBtn, '复制', '已复制提问。')
+  const editPromptBtn = document.createElement('button')
+  editPromptBtn.type = 'button'
+  editPromptBtn.className = 'edit-prompt'
+  editPromptBtn.textContent = '修改'
+  editPromptBtn.title = editPromptBtn.ariaLabel = '修改提问并重新发送'
+  editPromptBtn.disabled = chatBusy
+  promptActions.append(copyPromptBtn, editPromptBtn)
+
+  const editBox = document.createElement('div')
+  editBox.className = 'prompt-edit'
+  editBox.hidden = true
+  const editInput = document.createElement('textarea')
+  editInput.className = 'edit-input'
+  editInput.rows = 2
+  editInput.maxLength = 5000
+  editInput.ariaLabel = '修改提问'
+  const editFoot = document.createElement('div')
+  editFoot.className = 'edit-foot'
+  if (attachedNames) {
+    const attachNote = document.createElement('span')
+    attachNote.className = 'edit-attach'
+    attachNote.textContent = '📎 ' + attachedNames
+    editFoot.append(attachNote)
+  }
+  const cancelBtn = document.createElement('button')
+  cancelBtn.type = 'button'
+  cancelBtn.className = 'edit-cancel'
+  cancelBtn.textContent = '取消'
+  const sendEditBtn = document.createElement('button')
+  sendEditBtn.type = 'button'
+  sendEditBtn.className = 'edit-send'
+  sendEditBtn.textContent = '重新发送'
+  sendEditBtn.disabled = chatBusy
+  editFoot.append(cancelBtn, sendEditBtn)
+  editBox.append(editInput, editFoot)
+
   const think = document.createElement('details')
   think.className = 'think'
   think.hidden = true
@@ -397,7 +493,29 @@ function renderTurn(query) {
   const meta = document.createElement('small')
   meta.className = 'usage'
   meta.hidden = true
-  turn.append(title, think, reply, links, meta)
+  const failNote = document.createElement('p')
+  failNote.className = 'turn-fail'
+  failNote.textContent = '（本轮未加入上下文）'
+  failNote.hidden = true
+
+  const replyActions = document.createElement('div')
+  replyActions.className = 'reply-actions'
+  replyActions.hidden = true
+  const copyReplyBtn = document.createElement('button')
+  copyReplyBtn.type = 'button'
+  copyReplyBtn.className = 'copy-reply'
+  copyReplyBtn.textContent = '复制'
+  copyReplyBtn.title = copyReplyBtn.ariaLabel = '复制回答'
+  copyReplyBtn.onclick = () => copyText(text, copyReplyBtn, '复制', '已复制回答。')
+  const retryReplyBtn = document.createElement('button')
+  retryReplyBtn.type = 'button'
+  retryReplyBtn.className = 'retry-reply'
+  retryReplyBtn.textContent = '重试'
+  retryReplyBtn.title = retryReplyBtn.ariaLabel = '重新生成回答'
+  retryReplyBtn.disabled = chatBusy
+  replyActions.append(copyReplyBtn, retryReplyBtn)
+
+  turn.append(title, promptActions, editBox, think, reply, links, meta, failNote, replyActions)
   $('thread').append(turn)
   const thread = $('thread')
   thread.scrollTop = thread.scrollHeight
@@ -425,8 +543,52 @@ function renderTurn(query) {
       links.append(anchor)
     })
   }
+
+  function closeEdit() {
+    editBox.hidden = true
+    title.hidden = false
+    promptActions.hidden = false
+  }
+  function openEdit() {
+    if (chatBusy) return
+    editInput.value = rawQuestion
+    title.hidden = true
+    promptActions.hidden = true
+    editBox.hidden = false
+    editInput.focus()
+  }
+  function submitEdit() {
+    if (chatBusy) return
+    const edited = editInput.value.trim()
+    if (!edited) return say('请输入问题。')
+    closeEdit()
+    return submitTurn(edited, {fromCard: card, attachedNames, turnItems, presetFiles})
+  }
+  editPromptBtn.onclick = openEdit
+  cancelBtn.onclick = closeEdit
+  sendEditBtn.onclick = submitEdit
+  editInput.onkeydown = event => {
+    if (event.key === 'Escape') { event.preventDefault(); closeEdit(); return }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      return submitEdit()
+    }
+  }
+  retryReplyBtn.onclick = () => {
+    if (chatBusy) return
+    return submitTurn(rawQuestion, {fromCard: card, attachedNames, turnItems, presetFiles})
+  }
+
   const card = {
+    element: turn,
+    historyStart,
     text: () => text,
+    setPresetFiles(next) { presetFiles = next ? {...next} : {} },
+    setBusy(active) {
+      editPromptBtn.disabled = active
+      sendEditBtn.disabled = active
+      retryReplyBtn.disabled = active
+    },
     clearReply() {
       text = ''
       clearTimeout(timer)
@@ -439,6 +601,8 @@ function renderTurn(query) {
     finish() {
       clearTimeout(timer)
       renderReply()
+      copyReplyBtn.hidden = !text
+      replyActions.hidden = false
     },
     reasoning(chunk) {
       thought += chunk
@@ -462,8 +626,9 @@ function renderTurn(query) {
       meta.hidden = false
       meta.textContent = meta.textContent ? meta.textContent + '　·　' + text : text
     },
-    fail(){ turn.append('（本轮未加入上下文）') },
+    fail() { failNote.hidden = false },
   }
+  turnCards.push(card)
   return card
 }
 
@@ -545,8 +710,10 @@ function streamHandlers(turn, agentic) {
   return handlers
 }
 
-async function chat(aiType, question, style) {
+async function chat(aiType, question, style, rerun = null) {
   const chatInfo = question
+  const historyStart = historyMessages.length
+  const isRerun = !!rerun
   controller = new AbortController()
   $('stop').hidden = false
   say('等待 GenAI 回复…')
@@ -554,7 +721,8 @@ async function chat(aiType, question, style) {
   const key = $('key').value.trim()
   const agentic = $('online').checked && !!key
   if (agentic) rememberKey()
-  let files = {}
+  let files = isRerun && rerun.presetFiles ? {...rerun.presetFiles} : {}
+  const turnItems = isRerun ? (rerun.turnItems || null) : attachments.snapshot()
   const exchanges = []
   let remaining = agentic ? MAX_SEARCH_ROUNDS : 0
   const payloadFor = (extra, finalText) => {
@@ -569,8 +737,10 @@ async function chat(aiType, question, style) {
     if (system) payload.messages = [{role:'system', content: system}, ...payload.messages]
     return payload
   }
-  const names = attachments.names()
-  const turn = renderTurn(names ? question + ' 📎 ' + names : question)
+  const names = isRerun ? (rerun.attachedNames || '') : attachments.names()
+  const turn = renderTurn(names ? question + ' 📎 ' + names : question, {
+    question, historyStart, attachedNames: names, turnItems, presetFiles: files,
+  })
   const ask = async (extra, finalText) => {
     const response = await request('chat/start/chat', readToken(), {
       method:'POST', body:JSON.stringify(payloadFor(extra, finalText)), signal: controller.signal,
@@ -586,8 +756,9 @@ async function chat(aiType, question, style) {
   const {signal} = controller
   const trace = $('materials').value
   try {
-    if (names) {
-      files = await attachments.upload(readToken(), groupId, aiType, controller.signal)
+    if (turnItems?.length) {
+      files = await attachments.upload(readToken(), groupId, aiType, controller.signal, turnItems)
+      turn.setPresetFiles(files)
       say('等待 GenAI 回复…')
     }
     const message = userMessage(chatInfo, files.imageUrls)
@@ -641,8 +812,10 @@ async function chat(aiType, question, style) {
       }
     }
     historyMessages.push({role:'assistant', content: turn.text()})
-    attachments.commit()
-    $('question').value = ''
+    if (!isRerun) {
+      attachments.commit()
+      $('question').value = ''
+    }
     if (reason === 'length') say('已达到长度限制。')
     else if (exchanges.length) say(`已按模型要求检索 ${sources.length} 条资料并作答（留痕：${TRACE_MODES[trace] || trace}）。`)
     else say('')
@@ -759,10 +932,16 @@ async function openSession(chatGroupId) {
     attachments.clear()
     groupId = chatGroupId
     historyMessages.length = 0
+    turnCards.length = 0
     for (const message of restored.messages) historyMessages.push(message)
     $('thread').replaceChildren()
     for (const turn of restored.turns) {
-      const card = renderTurn(turn.question)
+      const presetFiles = turn.images?.length ? {imageUrls: turn.images, imageUrl: turn.images[0]} : {}
+      const card = renderTurn(turn.question, {
+        question: turn.question,
+        historyStart: turn.msgIndex,
+        presetFiles,
+      })
       if (turn.think) card.reasoning(turn.think)
       card.content(turn.answer)
       card.sources(turn.sources)
